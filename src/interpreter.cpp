@@ -3,6 +3,7 @@
 #include <iostream>
 
 #include "interpreter.h"
+#include "ast_printer.h"
 #include "tm_error.h"
 
 static constexpr int STEP_LIMIT = 10000;
@@ -28,24 +29,81 @@ bool is_halt(const State& s) {
     return s == "halt" || s == "halt_yes" || s == "halt_no"; 
 }
 
-void Interpreter::print_result(const Run& run, const RunOutcome& outcome, const RunExec& execution) {
-    std::cout << "run(" << run.machine.lexeme << ", " << run.tape.lexeme << "): ";
-    switch (outcome.status) {
-        case RunStatus::HALTED:     std::cout << outcome.stop_state << " after " << execution.steps << " steps\n"; break;
-        case RunStatus::STUCK:      std::cout << "stuck in stop_state " << outcome.stop_state << " reading " << execution.tape[execution.head]
-            << " after " << execution.steps << " steps\n"; break;
-        case RunStatus::STEP_LIMIT: std::cout << "did not halt within " << STEP_LIMIT
-            << " steps (stop_state " << outcome.stop_state << ")\n"; break;
-    }
-    // print up to the last non-blank cell or the head, whichever is further right
+// the tape up to the last non-blank cell or the head, whichever is further right, head in [ ]
+std::string format_tape(const RunExec& execution) {
     size_t end = execution.tape.size();
     while (end > 0 && execution.tape[end - 1] == "#") --end;
     end = std::max(end, execution.head + 1);
+    std::string text;
     for (size_t i = 0; i < end; ++i) {
-        const Symbol& c = execution.tape[i];   // in range: move_right keeps head < tape.size()
-        std::cout << (i == execution.head ? "[" + c + "]" : c) << ' ';
+        const Symbol& cell = execution.tape[i];   // in range: move_right keeps head < tape.size()
+        text += (i == execution.head ? "[" + cell + "]" : cell) + ' ';
     }
-    std::cout << '\n';
+    return text;
+}
+
+// how a run ended, e.g. "halt after 4 steps"; steps is passed in because a call's own step count differs from the run's
+std::string format_outcome(const RunOutcome& outcome, const RunExec& execution, int steps) {
+    switch (outcome.status) {
+        case RunStatus::HALTED:
+            return outcome.stop_state + " after " + std::to_string(steps) + " steps";
+        case RunStatus::STUCK:
+            return "stuck in stop_state " + outcome.stop_state + " reading " + execution.tape[execution.head]
+                + " after " + std::to_string(steps) + " steps";
+        case RunStatus::STEP_LIMIT:
+            return "did not halt within " + std::to_string(STEP_LIMIT) + " steps (stop_state " + outcome.stop_state + ")";
+    }
+    return "";
+}
+
+void Interpreter::print_result(const Run& run, const RunOutcome& outcome, const RunExec& execution) {
+    std::cout << "run(" << run.machine.lexeme << ", " << run.tape.lexeme << "): "
+              << format_outcome(outcome, execution, execution.steps) << '\n'
+              << format_tape(execution) << '\n';
+}
+
+// prints one node and its children as an ascii tree
+void Interpreter::print_trace(const TraceNode& node, const std::string& prefix, bool is_last) {
+    std::cout << prefix << (is_last ? "`-- " : "|-- ") << node.text << '\n';
+    std::string child_prefix = prefix + (is_last ? "    " : "|   ");
+    for (size_t i = 0; i < node.children.size(); ++i) {
+        print_trace(node.children[i], child_prefix, i + 1 == node.children.size());
+    }
+}
+
+void Interpreter::record_transition(const std::string& description, const RunExec& exec) {
+    current_trace->children.push_back({description + "  |  " + format_tape(exec), {}});
+}
+
+std::string format_move(token_type move) {
+    switch (move) {
+        case RIGHT_ARROW: return "->";
+        case LEFT_ARROW:  return "<-";
+        default:          return "<>";
+    }
+}
+
+// every machine call (from run or from a ctm chain) goes through here so the trace sees it
+RunOutcome Interpreter::call_machine(const std::string& name, RunExec& exec) {
+    bool is_ctm = env.ctms.count(name) > 0;
+    auto run_machine = [&] {
+        return is_ctm ? run_ctm(env.ctms.at(name), exec) : run_tm(env.machines.at(name), exec);
+    };
+    if (!options.tracing()) return run_machine();
+
+    // the parent's children only grow after this call returns, so this reference stays valid
+    TraceNode& node = current_trace->children.emplace_back();
+    int steps_before = exec.steps;
+
+    TraceNode* parent = current_trace;
+    current_trace = &node;            // calls made inside this machine attach under it
+    RunOutcome outcome = run_machine();
+    current_trace = parent;
+
+    node.text = name + (is_ctm ? " (ctm): " : " (tm): ")
+        + format_outcome(outcome, exec, exec.steps - steps_before)
+        + "  |  " + format_tape(exec);
+    return outcome;
 }
 
 void move_right(RunExec& x) {
@@ -73,12 +131,13 @@ RunOutcome Interpreter::run_tm(const TMachine& tm, RunExec& exec) {
 
         // look for the current state + symbol combo in the tmms deltas
         TmAction a;
-        auto it = tm.deltas->find({state, exec.tape[exec.head]});
+        Symbol read_symbol = exec.tape[exec.head];
+        auto it = tm.deltas->find({state, read_symbol});
 
         if (it != tm.deltas->end()) {
             a = it->second; // succesful find
         }
-        else if (exec.tape[exec.head] == "~") {
+        else if (read_symbol == "~") {
             a = TmAction{state, "~", RIGHT_ARROW};   // default ~ rule
         }
         else {
@@ -91,6 +150,12 @@ RunOutcome Interpreter::run_tm(const TMachine& tm, RunExec& exec) {
         }
         else if (a.action == LEFT_ARROW) {
             --exec.head;   // never below 0: reading ~ always moves right
+        }
+
+        if (options.print_transition_trace) {
+            // written like a transition in the language: (state, symbol) |-- (next, write, move)
+            record_transition("(" + state + ", " + read_symbol + ") |-- (" + a.next + ", " + a.write + ", "
+                + format_move(a.action) + ")" + (it == tm.deltas->end() ? "  [default ~ rule]" : ""), exec);
         }
         state = a.next;
         ++exec.steps;
@@ -124,12 +189,18 @@ RunOutcome Interpreter::run_ctm(const Ctm& ctm, RunExec& exec) {
                 case CtmActionType::MOVE_RIGHT:
                     move_right(exec);
                     ++exec.steps;
+                    if (options.print_transition_trace) record_transition("R", exec);
                     break;
 
-                case CtmActionType::MOVE_LEFT:
+                case CtmActionType::MOVE_LEFT: {
+                    bool on_blip = exec.tape[exec.head] == "~";
                     move_left(exec);
                     ++exec.steps;
+                    if (options.print_transition_trace) {
+                        record_transition(on_blip ? "L  [on ~, moved right]" : "L", exec);
+                    }
                     break;
+                }
 
                 case CtmActionType::WRITE:
                     if (exec.tape[exec.head] == "~") {
@@ -137,22 +208,16 @@ RunOutcome Interpreter::run_ctm(const Ctm& ctm, RunExec& exec) {
                     }
                     exec.tape[exec.head] = action.name;
                     ++exec.steps;
+                    if (options.print_transition_trace) record_transition("write " + action.name, exec);
                     break;
 
-                case CtmActionType::CALL_TM: {
-                    RunOutcome called_outcome = run_tm(env.machines.at(action.name), exec);
+                case CtmActionType::CALL_TM:
+                case CtmActionType::CALL_CTM: {
+                    RunOutcome called_outcome = call_machine(action.name, exec);
                     if (called_outcome.status != RunStatus::HALTED) {
-                        return called_outcome;   // stuck or step limit inside the tm ends the whole run
+                        return called_outcome;   // stuck or step limit inside the called machine ends the whole run
                     }
                     break;                       // any halt state: continue the chain
-                }
-
-                case CtmActionType::CALL_CTM: {
-                    RunOutcome called_outcome = run_ctm(env.ctms.at(action.name), exec);
-                    if (called_outcome.status != RunStatus::HALTED) {
-                        return called_outcome;
-                    }
-                    break;
                 }
 
                 case CtmActionType::HALT:
@@ -167,6 +232,10 @@ RunOutcome Interpreter::run_ctm(const Ctm& ctm, RunExec& exec) {
         // the chain did not halt, so its last action is a GOTO (guaranteed by visit(Composite_tm&))
         const std::string& next_label = row->chain.back().name;
         row = pick_row(ctm, next_label, exec);
+        if (options.print_transition_trace) {
+            std::string chosen_row = row ? "row " + ast_printer().print(*row->condition) : "no row matches";
+            record_transition("goto " + next_label + ": " + chosen_row, exec);
+        }
         if (row == nullptr) {
             return {RunStatus::STUCK, next_label};   // no row of this label matches the head symbol
         }
@@ -376,26 +445,31 @@ void Interpreter::visit(Run& run) {
     const Tape& tape = t->second;
 
     RunExec exec {tape.cells};   // a copy: the declared tape can be reused
-    RunOutcome outcome;
 
     if (auto found_tm = env.machines.find(run.machine.lexeme); found_tm != env.machines.end()) {
         if (!subset(tape.alphabet, found_tm->second.alphabet)) {
             throw RuntimeError(run.tape, "The tape's alphabet is not a subset of the alphabet of '" + run.machine.lexeme + "'.");
         }
-        outcome = run_tm(found_tm->second, exec);
     }
     else if (auto found_ctm = env.ctms.find(run.machine.lexeme); found_ctm != env.ctms.end()) {
         const Ctm& ctm = found_ctm->second;
         if (!ctm.any_alphabet && !subset(tape.alphabet, ctm.alphabet)) {
             throw RuntimeError(run.tape, "The tape's alphabet is not a subset of the alphabet of '" + run.machine.lexeme + "'.");
         }
-        outcome = run_ctm(ctm, exec);
     }
     else {
         throw RuntimeError(run.machine, "Undefined machine '" + run.machine.lexeme + "'.");
     }
 
+    TraceNode trace_root;            // holds the top-level call
+    current_trace = &trace_root;
+    RunOutcome outcome = call_machine(run.machine.lexeme, exec);
+    current_trace = nullptr;
+
     print_result(run, outcome, exec);
+    if (options.tracing()) {
+        print_trace(trace_root.children.front(), "", true);
+    }
 }
 
 // defining a ctm in the environment
