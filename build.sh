@@ -25,6 +25,8 @@ usage() {
     echo "  ./build.sh run-release"
     echo "  ./build.sh restart"
     echo "  ./build.sh lsp"
+    echo "  ./build.sh test"
+    echo "  ./build.sh test-verbose"
     exit 1
 }
 
@@ -74,6 +76,14 @@ lsp() {
     rm -rf "$LSPF"
 }
 
+test() {
+    build_config Debug
+    ctest --test-dir "$BUILD" -C Debug --output-on-failure
+}
+test-verbose() {
+    build_config Debug
+    ctest --test-dir "$BUILD" -C Debug --output-on-failure -V
+}
 restart() {
     lsp
     clean
@@ -89,6 +99,8 @@ case "${1:-}" in
     compile-release) compile_release ;;
     run-release)     run_release ;;
     restart)         restart ;;
+    test)            test ;;
+    test-verbose)    test-verbose ;;
     lsp)             lsp ;;
     *)               usage ;;
 esac

@@ -49,7 +49,17 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 )
  
 
-# HOW ON EARTH did you forgot the put the tests
-# manuel run : ./build/Debug/tmlang tests/test_name.tm
+enable_testing()
 
+file(GLOB TEST_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/cs302-407/*.tm"
+)
 
+foreach(TEST_FILE ${TEST_FILES})
+    get_filename_component(TEST_NAME ${TEST_FILE} NAME_WE)
+
+    add_test(
+        NAME ${TEST_NAME}
+        COMMAND $<TARGET_FILE:${PROJECT_NAME}> ${TEST_FILE}
+    )
+endforeach()
