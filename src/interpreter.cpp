@@ -25,10 +25,6 @@ Set Interpreter::eval_set(expr& e, const std::map<std::string, Set>& scope) {
     return std::move(set_result);
 }
 
-bool is_halt(const State& s) {
-    return s == "halt" || s == "halt_yes" || s == "halt_no"; 
-}
-
 // the tape up to the last non-blank cell or the head, whichever is further right, head in [ ]
 std::string format_tape(const RunExec& execution) {
     size_t end = execution.tape.size();
@@ -106,16 +102,6 @@ RunOutcome Interpreter::call_machine(const std::string& name, RunExec& exec) {
     return outcome;
 }
 
-void move_right(RunExec& x) {
-    ++x.head;
-    if (x.head == x.tape.size()) x.tape.push_back("#");
-}
-
-void move_left(RunExec& x) {
-    if (x.tape[x.head] == "~") move_right(x);   // built-in L on ~ moves right instead
-    else --x.head;
-}
-
 // helper to check for alphabet rules
 // a (= b
 bool subset(const Set& a, const Set& b) {
@@ -129,36 +115,21 @@ RunOutcome Interpreter::run_tm(const TMachine& tm, RunExec& exec) {
     while (!is_halt(state)) {
         if (exec.steps == STEP_LIMIT) return {RunStatus::STEP_LIMIT, state};
 
-        // look for the current state + symbol combo in the tmms deltas
-        TmAction a;
         Symbol read_symbol = exec.tape[exec.head];
-        auto it = tm.deltas->find({state, read_symbol});
-
-        if (it != tm.deltas->end()) {
-            a = it->second; // succesful find
-        }
-        else if (read_symbol == "~") {
-            a = TmAction{state, "~", RIGHT_ARROW};   // default ~ rule
-        }
-        else {
+        std::optional<TmStep> step = find_tm_step(tm, state, read_symbol);
+        if (!step) {
             return {RunStatus::STUCK, state};
         }
 
-        exec.tape[exec.head] = a.write;
-        if (a.action == RIGHT_ARROW) {
-            move_right(exec);
-        }
-        else if (a.action == LEFT_ARROW) {
-            --exec.head;   // never below 0: reading ~ always moves right
-        }
+        const TmAction& a = step->action;
+        apply_tm_action(exec, a);
 
         if (options.print_transition_trace) {
             // written like a transition in the language: (state, symbol) |-- (next, write, move)
             record_transition("(" + state + ", " + read_symbol + ") |-- (" + a.next + ", " + a.write + ", "
-                + format_move(a.action) + ")" + (it == tm.deltas->end() ? "  [default ~ rule]" : ""), exec);
+                + format_move(a.action) + ")" + (step->default_blip_rule ? "  [default ~ rule]" : ""), exec);
         }
         state = a.next;
-        ++exec.steps;
     }
     return {RunStatus::HALTED, state};
 }
@@ -187,15 +158,13 @@ RunOutcome Interpreter::run_ctm(const Ctm& ctm, RunExec& exec) {
 
             switch (action.type) {
                 case CtmActionType::MOVE_RIGHT:
-                    move_right(exec);
-                    ++exec.steps;
+                    apply_ctm_action(exec, action);
                     if (options.print_transition_trace) record_transition("R", exec);
                     break;
 
                 case CtmActionType::MOVE_LEFT: {
                     bool on_blip = exec.tape[exec.head] == "~";
-                    move_left(exec);
-                    ++exec.steps;
+                    apply_ctm_action(exec, action);
                     if (options.print_transition_trace) {
                         record_transition(on_blip ? "L  [on ~, moved right]" : "L", exec);
                     }
@@ -203,11 +172,9 @@ RunOutcome Interpreter::run_ctm(const Ctm& ctm, RunExec& exec) {
                 }
 
                 case CtmActionType::WRITE:
-                    if (exec.tape[exec.head] == "~") {
+                    if (!apply_ctm_action(exec, action)) {
                         return {RunStatus::STUCK, row->label};   // ~ can never be overwritten
                     }
-                    exec.tape[exec.head] = action.name;
-                    ++exec.steps;
                     if (options.print_transition_trace) record_transition("write " + action.name, exec);
                     break;
 
@@ -224,7 +191,7 @@ RunOutcome Interpreter::run_ctm(const Ctm& ctm, RunExec& exec) {
                     return {RunStatus::HALTED, action.name};
 
                 case CtmActionType::GOTO:
-                    ++exec.steps;   // counts as a step, so (A, head == #, A) still hits the limit
+                    apply_ctm_action(exec, action);   // counts as a step
                     break;
             }
         }

@@ -5,25 +5,13 @@
 #include "stmt.h"
 #include "visitor.h"
 #include "environment.h"
+#include "tm_semantics.h"
 
 using std::unique_ptr;
 
 struct RuntimeError : std::runtime_error {
     token tok;
     RuntimeError(const token& t, const std::string& msg) : std::runtime_error(msg), tok(t) {}
-};
-
-enum class RunStatus { HALTED, STUCK, STEP_LIMIT };
-
-struct RunExec {
-    std::vector<Symbol> tape;
-    size_t head = 1;
-    int steps = 0;
-};
-
-struct RunOutcome {
-    RunStatus status;
-    State stop_state;
 };
 
 // command line flags that change what the interpreter prints
