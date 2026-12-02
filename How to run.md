@@ -18,7 +18,28 @@ A programming language for describing **Turing machines**, with an interpreter a
 
  **CMake 3.16 or newer** and a **C++20 compiler**.
 
+The debugger GUI uses **GLFW 3.4**, **OpenGL** and **Dear ImGui 1.92.9b**. CMake downloads GLFW and
+ImGui on the first configure (into `build/_deps`, internet needed once) and compiles them into the
+`tmlang` executable. OpenGL comes from the system.
+
 ### Linux
+
+GLFW needs the X11 and OpenGL development headers:
+
+```sh
+# Debian / Ubuntu
+sudo apt install build-essential cmake libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+# Fedora
+sudo dnf install gcc-c++ cmake libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel mesa-libGL-devel
+
+# Arch
+sudo pacman -S base-devel cmake libx11 libxrandr libxinerama libxcursor libxi mesa
+```
+
+The build is X11 only and runs on Wayland desktops through XWayland. For native Wayland set
+`GLFW_BUILD_WAYLAND` to `ON` in `CMakeLists.txt` and also install `libwayland-dev libxkbcommon-dev`
+(or your distribution's equivalents).
 
 ```sh
 ./build.sh 
@@ -26,7 +47,7 @@ A programming language for describing **Turing machines**, with an interpreter a
 
 ### Windows
 
-On Windows use `build.bat`. 
+Nothing extra to install: OpenGL ships with Windows. Use `build.bat`. 
 
 ## Usage
 
