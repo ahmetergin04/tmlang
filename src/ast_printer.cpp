@@ -6,7 +6,7 @@ std::string ast_printer::print(expr& e) {
     return this->out.str();
 }
 
-std::string ast_printer::print(stmt& s) {
+std::string ast_printer::print(Stmt& s) {
     this->out.str("");
     s.accept(*this);
     return this->out.str();

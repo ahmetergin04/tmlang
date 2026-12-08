@@ -2,8 +2,8 @@
 
 #include "expr.h"
 
-struct stmt {
-    virtual ~stmt() = default;
+struct Stmt {
+    virtual ~Stmt() = default;
     virtual void accept(Visitor& visitor) = 0;
 };
 
@@ -26,7 +26,7 @@ struct Ctm_row  {
     std::vector<token> next_tm;
 };
 // end 
-struct Alphabet_def : public stmt {
+struct Alphabet_def : public Stmt {
     token name;
     std::unique_ptr<expr> symbols;
 
@@ -36,7 +36,7 @@ struct Alphabet_def : public stmt {
     void accept(Visitor& visitor) override { visitor.visit(*this); }
 };
 
-struct State_set_def : public stmt {
+struct State_set_def : public Stmt {
     token name;
     std::unique_ptr<expr> states;
 
@@ -46,7 +46,7 @@ struct State_set_def : public stmt {
     void accept(Visitor& visitor) override { visitor.visit(*this); }
 };
 
-struct Transition_fun : public stmt {
+struct Transition_fun : public Stmt {
     token name;
     std::unique_ptr<expr> states;
     std::unique_ptr<expr> alphabet;
@@ -58,7 +58,7 @@ struct Transition_fun : public stmt {
     void accept(Visitor& visitor) override { visitor.visit(*this); }
 };
 
-struct Turing_machine : public stmt {
+struct Turing_machine : public Stmt {
     token name;
     std::unique_ptr<expr> states;
     std::unique_ptr<expr> alphabet;
@@ -72,7 +72,7 @@ struct Turing_machine : public stmt {
     void accept(Visitor& visitor) override { visitor.visit(*this); }
 };
 
-struct Tape_def : public stmt {
+struct Tape_def : public Stmt {
     token name;
     std::unique_ptr<expr> alphabet;
     std::vector<token> cells;
@@ -83,7 +83,7 @@ struct Tape_def : public stmt {
     void accept(Visitor& visitor) override { visitor.visit(*this); }
 };
 
-struct Composite_tm : public stmt {
+struct Composite_tm : public Stmt {
     token name;
     std::unique_ptr<expr> alphabet; // can be null for "_"
     std::vector<Ctm_row> rows;
@@ -94,7 +94,7 @@ struct Composite_tm : public stmt {
     void accept(Visitor& visitor) override { visitor.visit(*this); }
 };
 
-struct Run : public stmt {
+struct Run : public Stmt {
     token machine;
     token tape;
     Run(token machine, token tape)

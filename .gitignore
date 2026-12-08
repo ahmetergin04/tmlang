@@ -70,3 +70,6 @@ Testing/
 
 # vscode properties
 .vscode/
+
+# imgui window layout
+imgui.ini

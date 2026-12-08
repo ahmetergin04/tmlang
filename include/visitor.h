@@ -10,7 +10,7 @@ struct Logical;
 struct Membership;
 struct Equality;
 
-struct stmt;
+struct Stmt;
 struct Alphabet_def;
 struct State_set_def;
 struct Transition_fun;

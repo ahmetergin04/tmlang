@@ -36,7 +36,7 @@ private:
 
     bool is_declaration_start();
     void synchronize();
-    std::unique_ptr<stmt> declaration();
+    std::unique_ptr<Stmt> declaration();
 
     
     std::unique_ptr<expr> string_set();
@@ -54,13 +54,13 @@ private:
     std::vector<token> next_tm();
     std::vector<token> tape_set();
 
-    std::unique_ptr<stmt> alphabet_declaration();
-    std::unique_ptr<stmt> state_set_declaration();
-    std::unique_ptr<stmt> transition_function_declaration();
-    std::unique_ptr<stmt> tm_declaration();
-    std::unique_ptr<stmt> ctm_declaration();
-    std::unique_ptr<stmt> tape_declaration();
-    std::unique_ptr<stmt> run_statement();
+    std::unique_ptr<Stmt> alphabet_declaration();
+    std::unique_ptr<Stmt> state_set_declaration();
+    std::unique_ptr<Stmt> transition_function_declaration();
+    std::unique_ptr<Stmt> tm_declaration();
+    std::unique_ptr<Stmt> ctm_declaration();
+    std::unique_ptr<Stmt> tape_declaration();
+    std::unique_ptr<Stmt> run_statement();
 
     Transition transition();
     Final_state final_state();
@@ -71,7 +71,7 @@ private:
 
 public:
     explicit parser(std::vector<token> tokens) : tokens(std::move(tokens)) {}
-    std::vector<std::unique_ptr<stmt>> parse();
+    std::vector<std::unique_ptr<Stmt>> parse();
 
 };
 

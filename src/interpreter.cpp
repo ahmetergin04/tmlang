@@ -8,7 +8,7 @@
 
 static constexpr int STEP_LIMIT = 10000;
 
-void Interpreter::interpret(const std::vector<std::unique_ptr<stmt>>& statements) {
+void Interpreter::interpret(const std::vector<std::unique_ptr<Stmt>>& statements) {
     try {
         for (const auto& s : statements) s->accept(*this);
     } catch (const RuntimeError& e) {

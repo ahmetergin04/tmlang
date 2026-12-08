@@ -31,7 +31,7 @@ struct TraceNode {
 class Interpreter : public Visitor {
 public:
 	Interpreter(Environment& env, InterpreterOptions options = {}) : env(env), options(options) {}
-	void interpret(const std::vector<std::unique_ptr<stmt>>& statements);
+	void interpret(const std::vector<std::unique_ptr<Stmt>>& statements);
 
 private:
 	void visit(Set_Literal& expr) override;

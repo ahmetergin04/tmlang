@@ -116,7 +116,7 @@ void parser::synchronize() {
 
 //declerations
 
-std::unique_ptr<stmt> parser::alphabet_declaration() {
+std::unique_ptr<Stmt> parser::alphabet_declaration() {
     token name = consume(IDENTIFIER, "Expect alphabet name.");
     consume(EQUAL, "Expect '=' after alphabet name.");
     std::unique_ptr<expr> symbols = string_set();
@@ -135,7 +135,7 @@ std::unique_ptr<expr> parser::state_set_expr() {
     return e;
 }
 
-std::unique_ptr<stmt> parser::state_set_declaration() {
+std::unique_ptr<Stmt> parser::state_set_declaration() {
     token name = consume(IDENTIFIER, "Expect state set name.");
     consume(EQUAL, "Expect '=' after state set name.");
     std::unique_ptr<expr> states = state_set_expr();
@@ -163,7 +163,7 @@ Transition parser::transition() {
     return Transition{state, read, next, write, move};
 }
 
-std::unique_ptr<stmt> parser::transition_function_declaration() {
+std::unique_ptr<Stmt> parser::transition_function_declaration() {
     token name = consume(IDENTIFIER, "Expect transition function name.");
     consume(LEFT_PAREN, "Expect '(' after transition function name.");
     std::unique_ptr<expr> states = set_or_ref();
@@ -201,7 +201,7 @@ Final_state parser::final_state() {
     return Final_state{std::move(halts)};
 }
 
-std::unique_ptr<stmt> parser::tm_declaration(){
+std::unique_ptr<Stmt> parser::tm_declaration(){
     token name = consume(IDENTIFIER, "Expect Turing machine name.");
     consume(LEFT_PAREN, "Expect '(' after Turing machine name.");
     std::unique_ptr<expr> states = set_or_ref();
@@ -299,7 +299,7 @@ Ctm_row parser::ctm_row() {
     return Ctm_row{label, std::move(cond), std::move(next)};
 }
 
-std::unique_ptr<stmt> parser::ctm_declaration() {
+std::unique_ptr<Stmt> parser::ctm_declaration() {
     token name = consume(IDENTIFIER, "Expect ctm name.");
     consume(LEFT_PAREN, "Expect '(' after ctm name.");
     std::unique_ptr<expr> alphabet = nullptr;           // "_": any alphabet
@@ -333,7 +333,7 @@ std::vector<token> parser::tape_set(){
     return cells;
 }
 
-std::unique_ptr<stmt> parser::tape_declaration() {
+std::unique_ptr<Stmt> parser::tape_declaration() {
     token name = consume(IDENTIFIER, "Expect tape name.");
     consume(LEFT_PAREN, "Expect '(' after tape name.");
     std::unique_ptr<expr> alphabet = set_or_ref();
@@ -344,7 +344,7 @@ std::unique_ptr<stmt> parser::tape_declaration() {
     return std::make_unique<Tape_def>(name, std::move(alphabet),std::move(cells));
 }
 
-std::unique_ptr<stmt> parser::run_statement() {
+std::unique_ptr<Stmt> parser::run_statement() {
     consume(LEFT_PAREN, "Expect '(' after Turing machine name.");
     token machine = consume(IDENTIFIER, "Expect a Turing machine name.");
     consume(COMMA, "Expect ',' after Turing machine name.");
@@ -354,7 +354,7 @@ std::unique_ptr<stmt> parser::run_statement() {
     return std::make_unique<Run>(machine, tape);
 }
 
-std::unique_ptr<stmt> parser::declaration() {
+std::unique_ptr<Stmt> parser::declaration() {
     try {
         if (match({ALPHABET})) return alphabet_declaration();
         if (match({STATE_SET})) return state_set_declaration();
@@ -371,10 +371,10 @@ std::unique_ptr<stmt> parser::declaration() {
     }
 }
 
-std::vector<std::unique_ptr<stmt>> parser::parse() {
-    std::vector<std::unique_ptr<stmt>> statements;
+std::vector<std::unique_ptr<Stmt>> parser::parse() {
+    std::vector<std::unique_ptr<Stmt>> statements;
     while (!isAtEnd()) {
-        std::unique_ptr<stmt> s = declaration();
+        std::unique_ptr<Stmt> s = declaration();
         if (s) statements.push_back(std::move(s));
     }
     return statements;

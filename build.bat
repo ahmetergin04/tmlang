@@ -71,7 +71,6 @@ if exist "%LSPF%" rmdir /S /Q "%LSPF%"
 mkdir "%LSPF%"
 cmake -S "%ROOT%" -B "%LSPF%" -G "Ninja Multi-Config" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 move /Y "%LSPF%\compile_commands.json" "%ROOT%"
-rmdir /S /Q "%LSPF%"
 exit /b %errorlevel%
 
 :restart

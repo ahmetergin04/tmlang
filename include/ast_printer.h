@@ -18,7 +18,7 @@ private:
 
 public:
     std::string print(expr& e);
-    std::string print(stmt& s);
+    std::string print(Stmt& s);
 
     void visit(Set_Literal& expr) override;
     void visit(Set_Ref& expr) override;

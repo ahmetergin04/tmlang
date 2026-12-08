@@ -73,7 +73,6 @@ lsp() {
         cmake -S "$ROOT" -B "$LSPF" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     fi
     mv -f "$LSPF/compile_commands.json" "$ROOT/"
-    rm -rf "$LSPF"
 }
 
 test() {
