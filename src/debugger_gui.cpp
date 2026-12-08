@@ -55,36 +55,50 @@ int Debugger::run_gui() {
     return 0;
 }
 
+constexpr ImGuiWindowFlags panel_flags =
+    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+
+static void place_panel(ImVec2 position, ImVec2 size) {
+    ImGui::SetNextWindowPos(position);
+    ImGui::SetNextWindowSize(size);
+}
+
 void Debugger::draw() {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImVec2 origin = viewport->WorkPos;
+    ImVec2 area = viewport->WorkSize;
+    float controls_height = 2 * ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().WindowPadding.y;
+    float source_width = area.x * 0.6f;
+
+    place_panel(origin, ImVec2(area.x, controls_height));
     draw_controls();
+
+    place_panel(ImVec2(origin.x, origin.y + controls_height), ImVec2(source_width, area.y - controls_height));
     draw_source();
 }
 
 void Debugger::draw_controls() {
-    ImVec2 area = ImGui::GetMainViewport()->WorkSize;
-    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(area.x - 20, 60), ImGuiCond_FirstUseEver);
-    ImGui::Begin("Controls");
+    ImGui::Begin("Controls", nullptr, panel_flags);
 
-    ImGui::BeginDisabled();
-    ImGui::Button("Step");
-    ImGui::SameLine();
-    ImGui::Button("Continue");
-    ImGui::SameLine();
-    ImGui::Button("Reset");
+    ImGui::BeginDisabled(status != DebugStatus::READY);
+    if (ImGui::Button("Step")) step();
     ImGui::EndDisabled();
 
     ImGui::SameLine();
-    ImGui::TextUnformatted("Not started");
+    ImGui::BeginDisabled();
+    ImGui::Button("Continue");
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    if (ImGui::Button("Reset")) reset();
+
+    ImGui::SameLine();
+    ImGui::TextUnformatted(status_text.c_str());
     ImGui::End();
 }
 
 void Debugger::draw_source() {
-    ImVec2 area = ImGui::GetMainViewport()->WorkSize;
-    ImGui::SetNextWindowPos(ImVec2(10, 80), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(area.x * 0.6f, area.y - 90), ImGuiCond_FirstUseEver);
-    // "###Source" keeps the window's id (and saved layout) the same for every file
-    ImGui::Begin(("Source: " + path + "###Source").c_str());
+    ImGui::Begin(("Source: " + path).c_str(), nullptr, panel_flags);
     source_view.Render("source");
     ImGui::End();
 }

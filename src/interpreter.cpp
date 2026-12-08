@@ -10,10 +10,14 @@ static constexpr int STEP_LIMIT = 10000;
 
 void Interpreter::interpret(const std::vector<std::unique_ptr<Stmt>>& statements) {
     try {
-        for (const auto& s : statements) s->accept(*this);
+        for (const auto& s : statements) execute(*s);
     } catch (const RuntimeError& e) {
         runtime_error_report(e.tok.line, " at '" + e.tok.lexeme + "'", e.what());
     }
+}
+
+void Interpreter::execute(Stmt& statement) {
+    statement.accept(*this);
 }
 
 // set could be either state sets or alphabets so the caller will pass in the right map to differantiate
@@ -404,7 +408,7 @@ void Interpreter::visit(Tape_def& tape_def) {
     define(env.tapes, tape_def.name, Tape{std::move(alpha), std::move(cells)});
 }
 
-void Interpreter::visit(Run& run) {
+RunExec Interpreter::start_run(const Run& run) {
     auto t = env.tapes.find(run.tape.lexeme);
     if (t == env.tapes.end()) {
         throw RuntimeError(run.tape, "Undefined tape '" + run.tape.lexeme + "'.");
@@ -427,8 +431,13 @@ void Interpreter::visit(Run& run) {
     else {
         throw RuntimeError(run.machine, "Undefined machine '" + run.machine.lexeme + "'.");
     }
+    return exec;
+}
 
-    TraceNode trace_root;            // holds the top-level call
+void Interpreter::visit(Run& run) {
+    RunExec exec = start_run(run);
+
+    TraceNode trace_root;           // holds the top-level call
     current_trace = &trace_root;
     RunOutcome outcome = call_machine(run.machine.lexeme, exec);
     current_trace = nullptr;

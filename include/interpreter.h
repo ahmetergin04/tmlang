@@ -32,6 +32,9 @@ class Interpreter : public Visitor {
 public:
 	Interpreter(Environment& env, InterpreterOptions options = {}) : env(env), options(options) {}
 	void interpret(const std::vector<std::unique_ptr<Stmt>>& statements);
+	void execute(Stmt& statement);
+	RunExec start_run(const Run& run);
+    const CtmRow* pick_row(const Ctm& ctm, const std::string& label, const RunExec& exec);
 
 private:
 	void visit(Set_Literal& expr) override;
@@ -73,7 +76,6 @@ private:
 
     // helpers
 	Set eval_set(expr& e, const std::map<std::string, Set>& scope);
-    const CtmRow* pick_row(const Ctm& ctm, const std::string& label, const RunExec& exec);
 	void check_machine_name(const token& name);
     void check_condition_def(expr& condition, const Ctm& ctm); //ctm conditions to be evaluated
     CtmAction resolve_action(const token& step, bool is_last, const Set& labels, const Ctm& ctm); //turns one chain item of a ctm in to a CtmAction object

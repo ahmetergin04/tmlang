@@ -5,6 +5,7 @@
 struct Stmt {
     virtual ~Stmt() = default;
     virtual void accept(Visitor& visitor) = 0;
+    virtual int line() const = 0;
 };
 
 // data structures for statements
@@ -34,6 +35,7 @@ struct Alphabet_def : public Stmt {
         : name(name), symbols(std::move(symbols)) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
+    int line() const override { return name.line; }
 };
 
 struct State_set_def : public Stmt {
@@ -44,6 +46,7 @@ struct State_set_def : public Stmt {
         : name(name), states(std::move(states)) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
+    int line() const override { return name.line; }
 };
 
 struct Transition_fun : public Stmt {
@@ -56,6 +59,7 @@ struct Transition_fun : public Stmt {
         : name(name), states(std::move(states)), alphabet(std::move(alphabet)), transitions(std::move(transitions)) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
+    int line() const override { return name.line; }
 };
 
 struct Turing_machine : public Stmt {
@@ -70,6 +74,7 @@ struct Turing_machine : public Stmt {
         : name(name), states(std::move(states)), alphabet(std::move(alphabet)), start(start), func(func), final_state(final_state) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
+    int line() const override { return name.line; }
 };
 
 struct Tape_def : public Stmt {
@@ -81,6 +86,7 @@ struct Tape_def : public Stmt {
         : name(name), alphabet(std::move(alphabet)), cells(std::move(cells)) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
+    int line() const override { return name.line; }
 };
 
 struct Composite_tm : public Stmt {
@@ -92,6 +98,7 @@ struct Composite_tm : public Stmt {
         : name(name), alphabet(std::move(alphabet)), rows(std::move(rows)) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
+    int line() const override { return name.line; }
 };
 
 struct Run : public Stmt {
@@ -101,6 +108,7 @@ struct Run : public Stmt {
         : machine(machine), tape(tape) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
+    int line() const override { return machine.line; }
 };
 
 
