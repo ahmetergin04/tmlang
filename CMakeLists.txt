@@ -47,7 +47,13 @@ FetchContent_Declare(imgui
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
-FetchContent_MakeAvailable(glfw imgui)
+# Read-only source view with line markers. No release tags upstream, so a commit is pinned.
+FetchContent_Declare(text_editor
+    URL https://github.com/goossens/ImGuiColorTextEdit/archive/17981ba721317e27b84f5c0e1db7b9c53a1cdb55.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+
+FetchContent_MakeAvailable(glfw imgui text_editor)
 
 # OpenGL comes with the system: opengl32 on Windows, libGL on Linux.
 # No loader (glad/glew) is needed: imgui_impl_opengl3 carries its own.
@@ -61,10 +67,12 @@ target_sources(${PROJECT_NAME} PRIVATE
     "${imgui_SOURCE_DIR}/imgui_demo.cpp"     # ImGui::ShowDemoWindow(), handy while building the UI
     "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
     "${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp"
+    "${text_editor_SOURCE_DIR}/TextEditor.cpp"
 )
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${imgui_SOURCE_DIR}"
     "${imgui_SOURCE_DIR}/backends"
+    "${text_editor_SOURCE_DIR}"
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE glfw OpenGL::GL ${CMAKE_DL_LIBS})
 

@@ -59,7 +59,7 @@ int debug_file(const std::string& path) {
     parser parser(scanner.scan_tokens());
     std::vector<std::unique_ptr<Stmt>> statements = parser.parse();
     if (had_error) return 65;
-    return Debugger(std::move(statements)).run_gui();
+    return Debugger(std::move(statements), std::move(*source), path).run_gui();
 }
 
 void run_prompt(const InterpreterOptions& options) {

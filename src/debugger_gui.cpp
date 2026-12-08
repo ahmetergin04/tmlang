@@ -56,7 +56,35 @@ int Debugger::run_gui() {
 }
 
 void Debugger::draw() {
-    ImGui::Begin("Program");
-    ImGui::Text("Loaded %zu statements", program.size());
+    draw_controls();
+    draw_source();
+}
+
+void Debugger::draw_controls() {
+    ImVec2 area = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(area.x - 20, 60), ImGuiCond_FirstUseEver);
+    ImGui::Begin("Controls");
+
+    ImGui::BeginDisabled();
+    ImGui::Button("Step");
+    ImGui::SameLine();
+    ImGui::Button("Continue");
+    ImGui::SameLine();
+    ImGui::Button("Reset");
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::TextUnformatted("Not started");
+    ImGui::End();
+}
+
+void Debugger::draw_source() {
+    ImVec2 area = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowPos(ImVec2(10, 80), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(area.x * 0.6f, area.y - 90), ImGuiCond_FirstUseEver);
+    // "###Source" keeps the window's id (and saved layout) the same for every file
+    ImGui::Begin(("Source: " + path + "###Source").c_str());
+    source_view.Render("source");
     ImGui::End();
 }
