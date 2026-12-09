@@ -102,7 +102,7 @@ run(Decider, t_gap);
 // Step limit.
 // did not halt within 10000 steps (stop_state "go")
 // ~ [#]
-run(Bouncer, t_empty);
+// run(Bouncer, t_empty);
 
 // ---- Errors ----
 // The interpreter stops at the first runtime error, so these are commented

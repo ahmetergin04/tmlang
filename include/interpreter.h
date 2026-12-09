@@ -28,6 +28,11 @@ struct TraceNode {
     std::vector<TraceNode> children;
 };
 
+// helpers for printing by the interpreter
+std::string format_tape(const RunExec& execution);
+std::string format_outcome(const RunOutcome& outcome, const RunExec& execution, int steps);
+std::string format_move(token_type move);
+
 class Interpreter : public Visitor {
 public:
 	Interpreter(Environment& env, InterpreterOptions options = {}) : env(env), options(options) {}

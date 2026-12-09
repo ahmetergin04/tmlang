@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 
 #include <GLFW/glfw3.h>
@@ -67,14 +68,25 @@ void Debugger::draw() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImVec2 origin = viewport->WorkPos;
     ImVec2 area = viewport->WorkSize;
-    float controls_height = 2 * ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().WindowPadding.y;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float controls_height = 2 * ImGui::GetFrameHeight() + 2 * style.WindowPadding.y;
+    float tape_height = 2 * ImGui::GetFrameHeight() + style.ScrollbarSize + 2 * style.WindowPadding.y + style.ItemSpacing.y;
     float source_width = area.x * 0.6f;
+    float side_x = origin.x + source_width;
+    float side_width = area.x - source_width;
+    float body_y = origin.y + controls_height;
 
     place_panel(origin, ImVec2(area.x, controls_height));
     draw_controls();
 
-    place_panel(ImVec2(origin.x, origin.y + controls_height), ImVec2(source_width, area.y - controls_height));
+    place_panel(ImVec2(origin.x, body_y), ImVec2(source_width, area.y - controls_height));
     draw_source();
+
+    place_panel(ImVec2(side_x, body_y), ImVec2(side_width, tape_height));
+    draw_tape();
+
+    place_panel(ImVec2(side_x, body_y + tape_height), ImVec2(side_width, area.y - controls_height - tape_height));
+    draw_machine();
 }
 
 void Debugger::draw_controls() {
@@ -100,5 +112,64 @@ void Debugger::draw_controls() {
 void Debugger::draw_source() {
     ImGui::Begin(("Source: " + path).c_str(), nullptr, panel_flags);
     source_view.Render("source");
+    ImGui::End();
+}
+
+void Debugger::draw_tape() {
+    ImGui::Begin("Tape", nullptr, panel_flags | ImGuiWindowFlags_HorizontalScrollbar);
+    if (!current_run) {
+        ImGui::TextDisabled("No run active");
+        ImGui::End();
+        return;
+    }
+
+    float cell_width = 0;
+    for (const Symbol& symbol : exec.tape) {
+        cell_width = std::max(cell_width, ImGui::CalcTextSize(symbol.c_str()).x);
+    }
+    cell_width += 2 * ImGui::GetStyle().FramePadding.x;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.5f, 0.5f));
+    for (size_t i = 0; i < exec.tape.size(); ++i) {
+        if (i > 0) ImGui::SameLine();
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::Selectable(exec.tape[i].c_str(), i == exec.head, ImGuiSelectableFlags_None, ImVec2(cell_width, 0));
+        if (i == exec.head && scroll_tape_to_head) {
+            ImGui::SetScrollHereX(0.5f);
+            scroll_tape_to_head = false;
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopStyleVar();
+    ImGui::End();
+}
+
+void Debugger::draw_machine() {
+    ImGui::Begin("Machine", nullptr, panel_flags);
+    if (frames.empty()) {
+        ImGui::TextDisabled("No run active");
+        ImGui::End();
+        return;
+    }
+
+    const DebugFrame& frame = frames.back();
+    const Symbol& reading = exec.tape[exec.head];
+    ImGui::Text("%s (tm)", frame.machine.c_str());
+    ImGui::Text("state:   %s", frame.state.c_str());
+    ImGui::Text("steps:   %d", exec.steps);
+    ImGui::Text("head:    cell %zu, reading %s", exec.head, reading.c_str());
+
+    if (run_outcome) {
+        ImGui::Text("result:  %s", format_outcome(*run_outcome, exec, exec.steps).c_str());
+    }
+    else if (std::optional<TmStep> next = next_tm_step()) {
+        const TmAction& action = next->action;
+        ImGui::Text("next:    (%s, %s) |-- (%s, %s, %s)%s", frame.state.c_str(), reading.c_str(),
+            action.next.c_str(), action.write.c_str(), format_move(action.action).c_str(),
+            next->default_blip_rule ? "  [default ~ rule]" : "");
+    }
+    else {
+        ImGui::Text("next:    none, the machine is stuck");
+    }
     ImGui::End();
 }

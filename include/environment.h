@@ -21,6 +21,7 @@ struct TmAction {
 	State next;
 	Symbol write;
 	token_type action;
+	int line = 0;   // 0 for the built-in ~ rule
 };
 
 enum class CtmActionType { MOVE_RIGHT, MOVE_LEFT, CALL_TM, CALL_CTM, WRITE, HALT, GOTO };

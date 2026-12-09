@@ -364,7 +364,7 @@ void Interpreter::visit(Transition_fun& t_func) {
             throw RuntimeError(t.new_symbol, "'~' cannot be written.");
 
         auto key = std::pair{t.state.lexeme, t.symbol.lexeme};
-        if (!d.emplace(key, TmAction{t.new_state.lexeme, t.new_symbol.lexeme, t.direction.type}).second)
+        if (!d.emplace(key, TmAction{t.new_state.lexeme, t.new_symbol.lexeme, t.direction.type, t.state.line}).second)
             throw RuntimeError(t.state, "Duplicate transition for this (state, symbol).");
     }
     define(env.trans_funcs, t_func.name, std::move(d));
