@@ -469,7 +469,7 @@ void Interpreter::visit(Composite_tm& ctm_def) {
     for (Ctm_row& ast_row : ctm_def.rows) {
         check_condition_def(*ast_row.condition, ctm);
 
-        CtmRow row{ast_row.state.lexeme, ast_row.condition.get(), {}};
+        CtmRow row{ast_row.state.lexeme, ast_row.condition.get(), {}, ast_row.state.line};
         for (size_t i = 0; i < ast_row.next_tm.size(); ++i) {
             bool is_last = (i + 1 == ast_row.next_tm.size());
             row.chain.push_back(resolve_action(ast_row.next_tm[i], is_last, labels, ctm));

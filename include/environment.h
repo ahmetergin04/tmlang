@@ -35,6 +35,7 @@ struct CtmRow {
 	std::string label;
 	expr* condition; // lives in the AST
 	std::vector<CtmAction> chain;
+	int line = 0;
 };
 
 struct Ctm {

@@ -6,7 +6,18 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 
+#include "ast_printer.h"
 #include "debugger.h"
+
+// (label, condition, chain) with the next action in brackets
+static std::string format_row(const CtmRow& row, size_t next_action) {
+    std::string chain;
+    for (size_t i = 0; i < row.chain.size(); ++i) {
+        if (i > 0) chain += ".";
+        chain += i == next_action ? "[" + row.chain[i].name + "]" : row.chain[i].name;
+    }
+    return "(" + row.label + ", " + ast_printer().print(*row.condition) + ", " + chain + ")";
+}
 
 int Debugger::run_gui() {
     if (!glfwInit()) {
@@ -170,15 +181,28 @@ void Debugger::draw_machine() {
         return;
     }
 
+    for (size_t i = 0; i < frames.size(); ++i) {
+        const DebugFrame& stack_frame = frames[i];
+        std::string where = stack_frame.tm ? "state " + stack_frame.state : "row " + stack_frame.row->label;
+        std::string line = std::string(i * 2, ' ') + stack_frame.machine + (stack_frame.tm ? " (tm)  " : " (ctm)  ") + where;
+        if (i + 1 == frames.size()) ImGui::TextUnformatted(line.c_str());
+        else ImGui::TextDisabled("%s", line.c_str());
+    }
+    ImGui::Separator();
+
     const DebugFrame& frame = frames.back();
     const Symbol& reading = exec.tape[exec.head];
-    ImGui::Text("%s (tm)", frame.machine.c_str());
-    ImGui::Text("state:   %s", frame.state.c_str());
     ImGui::Text("steps:   %d", exec.steps);
     ImGui::Text("head:    cell %zu, reading %s", exec.head, reading.c_str());
 
+    if (frame.ctm) {
+        ImGui::Text("row:     %s", format_row(*frame.row, frame.chain_index).c_str());
+    }
     if (run_outcome) {
         ImGui::Text("result:  %s", format_outcome(*run_outcome, exec, exec.steps).c_str());
+    }
+    else if (frame.ctm) {
+        ImGui::Text("next:    %s", frame.row->chain[frame.chain_index].name.c_str());
     }
     else if (std::optional<TmStep> next = next_tm_step()) {
         const TmAction& action = next->action;

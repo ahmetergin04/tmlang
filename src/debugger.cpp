@@ -24,7 +24,8 @@ void Debugger::step() {
             move_to(statement_index + 1, "");
         }
         else if (!frames.empty()) {
-            step_tm(frames.back());
+            if (frames.back().tm) step_tm(frames.back());
+            else step_ctm(frames.back());
         }
         else if (auto* run = dynamic_cast<Run*>(program[statement_index].get())) {
             start_run(*run);
@@ -60,21 +61,35 @@ bool Debugger::run_active() const {
 }
 
 void Debugger::start_run(const Run& run) {
-    if (env.ctms.count(run.machine.lexeme)) {
-        move_to(statement_index + 1, "Skipped run(" + run.machine.lexeme + ", " + run.tape.lexeme
-            + "): ctm runs come next.  ");
-        return;
-    }
     exec = interpreter.start_run(run);
     current_run = &run;
-    const TMachine& tm = env.machines.at(run.machine.lexeme);
-    frames.push_back({run.machine.lexeme, &tm, tm.start_state});
+    push_frame(run.machine.lexeme);
     scroll_tape_to_head = true;
     update_run_status();
     update_marker();
 }
 
+void Debugger::push_frame(const std::string& machine) {
+    if (auto found_ctm = env.ctms.find(machine); found_ctm != env.ctms.end()) {
+        const Ctm& ctm = found_ctm->second;
+        frames.push_back({machine, nullptr, "", &ctm, &ctm.rows[0], 0});
+    }
+    else {
+        const TMachine& tm = env.machines.at(machine);
+        frames.push_back({machine, &tm, tm.start_state});
+    }
+}
+
+// same order of checks as Interpreter::run_tm
 void Debugger::step_tm(DebugFrame& frame) {
+    if (is_halt(frame.state)) {
+        return_from_frame(frame.state);
+        return;
+    }
+    if (exec.steps == STEP_LIMIT) {
+        end_run({RunStatus::STEP_LIMIT, frame.state});
+        return;
+    }
     std::optional<TmStep> next = find_tm_step(*frame.tm, frame.state, exec.tape[exec.head]);
     if (!next) {
         end_run({RunStatus::STUCK, frame.state});
@@ -85,13 +100,67 @@ void Debugger::step_tm(DebugFrame& frame) {
     scroll_tape_to_head = true;
 
     if (is_halt(frame.state)) {
-        end_run({RunStatus::HALTED, frame.state});
+        return_from_frame(frame.state);
         return;
     }
     if (exec.steps == STEP_LIMIT) {
         end_run({RunStatus::STEP_LIMIT, frame.state});
         return;
     }
+    update_run_status();
+    update_marker();
+}
+
+// one action of the chain, same order of checks as Interpreter::run_ctm
+void Debugger::step_ctm(DebugFrame& frame) {
+    if (exec.steps == STEP_LIMIT) {
+        end_run({RunStatus::STEP_LIMIT, frame.row->label});
+        return;
+    }
+    const CtmAction& action = frame.row->chain[frame.chain_index];
+    switch (action.type) {
+        case CtmActionType::CALL_TM:
+        case CtmActionType::CALL_CTM:
+            ++frame.chain_index;          // before the push: push_back can move the frames
+            push_frame(action.name);
+            break;
+
+        case CtmActionType::HALT:
+            return_from_frame(action.name);
+            return;
+
+        case CtmActionType::GOTO: {
+            apply_ctm_action(exec, action);
+            const CtmRow* next_row = interpreter.pick_row(*frame.ctm, action.name, exec);
+            if (!next_row) {
+                end_run({RunStatus::STUCK, action.name});
+                return;
+            }
+            frame.row = next_row;
+            frame.chain_index = 0;
+            break;
+        }
+
+        default:
+            if (!apply_ctm_action(exec, action)) {
+                end_run({RunStatus::STUCK, frame.row->label});
+                return;
+            }
+            ++frame.chain_index;
+            break;
+    }
+    scroll_tape_to_head = true;
+    update_run_status();
+    update_marker();
+}
+
+// a halted machine hands control back to its caller, the last one ends the run
+void Debugger::return_from_frame(const State& halt_state) {
+    if (frames.size() == 1) {
+        end_run({RunStatus::HALTED, halt_state});
+        return;
+    }
+    frames.pop_back();
     update_run_status();
     update_marker();
 }
@@ -109,9 +178,18 @@ void Debugger::leave_run() {
 }
 
 std::optional<TmStep> Debugger::next_tm_step() const {
-    if (!run_active()) return std::nullopt;
+    if (!run_active() || !frames.back().tm) return std::nullopt;
     const DebugFrame& frame = frames.back();
     return find_tm_step(*frame.tm, frame.state, exec.tape[exec.head]);
+}
+
+std::string Debugger::call_path() const {
+    std::string path;
+    for (const DebugFrame& frame : frames) {
+        if (!path.empty()) path += " > ";
+        path += frame.machine;
+    }
+    return path;
 }
 
 void Debugger::move_to(size_t index, const std::string& note) {
@@ -132,7 +210,9 @@ void Debugger::update_run_status() {
         status_text += format_outcome(*run_outcome, exec, exec.steps);
     }
     else {
-        status_text += "state " + frames.back().state + ", " + std::to_string(exec.steps) + " steps";
+        const DebugFrame& frame = frames.back();
+        status_text += call_path() + (frame.tm ? " in state " + frame.state : " in row " + frame.row->label)
+            + ", " + std::to_string(exec.steps) + " steps";
     }
 }
 
@@ -149,10 +229,18 @@ void Debugger::update_marker() {
     int line = program[statement_index]->line();
     source_view.AddMarker(line - 1, IM_COL32(255, 220, 0, 255), IM_COL32(120, 100, 0, 120), "", "");
 
-    std::optional<TmStep> next = next_tm_step();
-    if (next && next->action.line > 0) {
-        line = next->action.line;
-        source_view.AddMarker(line - 1, IM_COL32(80, 180, 255, 255), IM_COL32(30, 80, 140, 120), "", "next transition");
+    if (run_active()) {
+        for (size_t i = 0; i + 1 < frames.size(); ++i) {
+            source_view.AddMarker(frames[i].row->line - 1, IM_COL32(150, 150, 150, 255), IM_COL32(70, 70, 70, 120),
+                "", "calling " + frames[i + 1].machine);
+        }
+        const DebugFrame& frame = frames.back();
+        std::optional<TmStep> next = next_tm_step();
+        if (frame.ctm) line = frame.row->line;
+        else if (next && next->action.line > 0) line = next->action.line;
+        if (line != program[statement_index]->line()) {
+            source_view.AddMarker(line - 1, IM_COL32(80, 180, 255, 255), IM_COL32(30, 80, 140, 120), "", "next");
+        }
     }
     source_view.ScrollToLine(line - 1);
 }

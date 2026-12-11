@@ -13,10 +13,16 @@
 
 enum class DebugStatus { READY, FINISHED, ERROR };
 
+// one running machine: a tm (tm, state) or a ctm (ctm, row, chain_index)
+// frames are needed to house machines for the case where a ctm might call other ctms
+// so frames are kept in a stack with push and pop like function frames
 struct DebugFrame {
     std::string machine;
     const TMachine* tm = nullptr;
     State state;
+    const Ctm* ctm = nullptr;
+    const CtmRow* row = nullptr;
+    size_t chain_index = 0;
 };
 
 class Debugger {
@@ -31,10 +37,14 @@ private:
     bool at_run_statement() const;
     bool run_active() const;
     void start_run(const Run& run);
+    void push_frame(const std::string& machine);
     void step_tm(DebugFrame& frame);
+    void step_ctm(DebugFrame& frame);
+    void return_from_frame(const State& halt_state);
     void end_run(RunOutcome outcome);
     void leave_run();
     std::optional<TmStep> next_tm_step() const;
+    std::string call_path() const;
     void reset();
     void move_to(size_t index, const std::string& note);
     void update_run_status();
