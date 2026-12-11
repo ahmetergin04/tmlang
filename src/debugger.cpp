@@ -1,4 +1,30 @@
+#include <string_view>
+
 #include "debugger.h"
+
+const TextEditor::Language* tmlang_language() {
+    static const TextEditor::Language language = [] {
+        TextEditor::Language tmlang;
+        tmlang.name = "tmlang";
+        tmlang.singleLineComment = "//";
+        tmlang.hasDoubleQuotedStrings = true;
+        tmlang.declarations = {"alphabet", "state_set", "transition_func", "tm", "ctm", "tape"};
+        tmlang.keywords = {"run", "head", "in", "halt", "halt_yes", "halt_no", "_"};
+        tmlang.identifiers = {"R", "L"};
+        tmlang.getIdentifier = [](TextEditor::Iterator start, TextEditor::Iterator end) {
+            if (start < end && (TextEditor::CodePoint::isXidStart(*start) || *start == '_')) {
+                ++start;
+                while (start < end && TextEditor::CodePoint::isXidContinue(*start)) ++start;
+            }
+            return start;
+        };
+        tmlang.isPunctuation = [](ImWchar codepoint) {
+            return codepoint < 128 && std::string_view("(){},.=|&!~#<>-").find(char(codepoint)) != std::string_view::npos;
+        };
+        return tmlang;
+    }();
+    return &language;
+}
 
 Debugger::Debugger(std::vector<std::unique_ptr<Stmt>> program, std::string source, std::string path)
     : program(std::move(program)), path(std::move(path)) {
@@ -6,6 +32,7 @@ Debugger::Debugger(std::vector<std::unique_ptr<Stmt>> program, std::string sourc
     source_view.SetText(source);
     source_view.SetReadOnlyEnabled(true);
     source_view.SetShowWhitespacesEnabled(false);
+    source_view.SetLanguage(tmlang_language());
     reset();
 }
 
