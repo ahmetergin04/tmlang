@@ -9,6 +9,16 @@
 #include "ast_printer.h"
 #include "debugger.h"
 
+// a button on the controls line, its tooltip also shows while it is disabled
+static bool control_button(const char* label, bool enabled, const char* tooltip) {
+    ImGui::BeginDisabled(!enabled);
+    bool clicked = ImGui::Button(label);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", tooltip);
+    ImGui::SameLine();
+    return clicked;
+}
+
 // (label, condition, chain) with the next action in brackets
 static std::string format_row(const CtmRow& row, size_t next_action) {
     std::string chain;
@@ -109,29 +119,31 @@ void Debugger::draw() {
 void Debugger::draw_controls() {
     ImGui::Begin("Controls", nullptr, panel_flags);
 
-    ImGui::BeginDisabled(status != DebugStatus::READY);
-    if (ImGui::Button("Step")) step();
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    ImGui::BeginDisabled(status != DebugStatus::READY || run_active() || at_run_statement());
-    if (ImGui::Button("Next run")) to_next_run();
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!run_active());
-    if (ImGui::Button("Finish run")) finish_run();
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    ImGui::BeginDisabled();
-    ImGui::Button("Continue");
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    if (ImGui::Button("Reset")) reset();
-
-    ImGui::SameLine();
+    bool ready = status == DebugStatus::READY;
+    if (control_button("Step", ready,
+            "Run one statement, or one action of the running machine.\nA call goes into the called machine.")) {
+        step();
+    }
+    if (control_button("Step over", is_run_active(),
+            "Like Step, but a call runs the whole called machine\nand stops at the caller's next action.")) {
+        step_over();
+    }
+    if (control_button("Step out", is_run_active() && frames.size() > 1,
+            "Run the current machine until it halts\nand stops back in the CTM that called it.")) {
+        step_out();
+    }
+    if (control_button("Next run", ready && !is_run_active() && !at_run_statement(),
+            "Run the statements up to the next run(...)\nand stop before it starts.")) {
+        to_next_run();
+    }
+    if (control_button("Finish run", is_run_active(),
+            "Run the current run to its end:\nhalt, stuck or the step limit.")) {
+        finish_run();
+    }
+    control_button("Continue", false, "Not available yet: will run until a breakpoint.");
+    if (control_button("Reset", true, "Start the program over from the first statement.")) {
+        reset();
+    }
     ImGui::TextUnformatted(status_text.c_str());
     ImGui::End();
 }

@@ -32,10 +32,12 @@ public:
 
 private:
     void step();
+    void step_over();
+    void step_out();
     void finish_run();
     void to_next_run();
     bool at_run_statement() const;
-    bool run_active() const;
+    bool is_run_active() const;
     void start_run(const Run& run);
     void push_frame(const std::string& machine);
     void step_tm(DebugFrame& frame);

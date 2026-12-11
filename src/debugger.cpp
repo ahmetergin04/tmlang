@@ -70,8 +70,18 @@ void Debugger::step() {
     }
 }
 
+void Debugger::step_over() {
+    size_t depth = frames.size();
+    do step(); while (is_run_active() && status == DebugStatus::READY && frames.size() > depth);
+}
+
+void Debugger::step_out() {
+    size_t depth = frames.size();
+    do step(); while (is_run_active() && status == DebugStatus::READY && frames.size() >= depth);
+}
+
 void Debugger::finish_run() {
-    while (run_active() && status == DebugStatus::READY) step();
+    while (is_run_active() && status == DebugStatus::READY) step();
 }
 
 void Debugger::to_next_run() {
@@ -83,7 +93,7 @@ bool Debugger::at_run_statement() const {
         && dynamic_cast<const Run*>(program[statement_index].get()) != nullptr;
 }
 
-bool Debugger::run_active() const {
+bool Debugger::is_run_active() const {
     return !frames.empty() && !run_outcome;
 }
 
@@ -205,7 +215,7 @@ void Debugger::leave_run() {
 }
 
 std::optional<TmStep> Debugger::next_tm_step() const {
-    if (!run_active() || !frames.back().tm) return std::nullopt;
+    if (!is_run_active() || !frames.back().tm) return std::nullopt;
     const DebugFrame& frame = frames.back();
     return find_tm_step(*frame.tm, frame.state, exec.tape[exec.head]);
 }
@@ -256,7 +266,7 @@ void Debugger::update_marker() {
     int line = program[statement_index]->line();
     source_view.AddMarker(line - 1, IM_COL32(255, 220, 0, 255), IM_COL32(120, 100, 0, 120), "", "");
 
-    if (run_active()) {
+    if (is_run_active()) {
         for (size_t i = 0; i + 1 < frames.size(); ++i) {
             source_view.AddMarker(frames[i].row->line - 1, IM_COL32(150, 150, 150, 255), IM_COL32(70, 70, 70, 120),
                 "", "calling " + frames[i + 1].machine);
