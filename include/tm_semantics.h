@@ -7,6 +7,8 @@
 
 #include "environment.h"
 
+inline constexpr int STEP_LIMIT = 10000;
+
 enum class RunStatus { HALTED, STUCK, STEP_LIMIT };
 
 // the working copy of a tape during a run, every machine called in the run shares it

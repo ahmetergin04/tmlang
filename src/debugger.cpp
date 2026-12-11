@@ -42,6 +42,23 @@ void Debugger::step() {
     }
 }
 
+void Debugger::finish_run() {
+    while (run_active() && status == DebugStatus::READY) step();
+}
+
+void Debugger::to_next_run() {
+    do step(); while (status == DebugStatus::READY && frames.empty() && !at_run_statement());
+}
+
+bool Debugger::at_run_statement() const {
+    return frames.empty() && status == DebugStatus::READY
+        && dynamic_cast<const Run*>(program[statement_index].get()) != nullptr;
+}
+
+bool Debugger::run_active() const {
+    return !frames.empty() && !run_outcome;
+}
+
 void Debugger::start_run(const Run& run) {
     if (env.ctms.count(run.machine.lexeme)) {
         move_to(statement_index + 1, "Skipped run(" + run.machine.lexeme + ", " + run.tape.lexeme
@@ -71,6 +88,10 @@ void Debugger::step_tm(DebugFrame& frame) {
         end_run({RunStatus::HALTED, frame.state});
         return;
     }
+    if (exec.steps == STEP_LIMIT) {
+        end_run({RunStatus::STEP_LIMIT, frame.state});
+        return;
+    }
     update_run_status();
     update_marker();
 }
@@ -88,7 +109,7 @@ void Debugger::leave_run() {
 }
 
 std::optional<TmStep> Debugger::next_tm_step() const {
-    if (frames.empty() || run_outcome) return std::nullopt;
+    if (!run_active()) return std::nullopt;
     const DebugFrame& frame = frames.back();
     return find_tm_step(*frame.tm, frame.state, exec.tape[exec.head]);
 }

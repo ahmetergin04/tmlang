@@ -15,6 +15,7 @@ int Debugger::run_gui() {
     }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
     GLFWwindow* window = glfwCreateWindow(1280, 800, "tmlang debugger", nullptr, nullptr);
     if (!window) {
         std::cerr << "Cannot start the debugger: the window could not be created.\n";
@@ -27,6 +28,11 @@ int Debugger::run_gui() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::StyleColorsDark();
+    float dpi_scale = 1.0f;
+    glfwGetWindowContentScale(window, &dpi_scale, nullptr);
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.ScaleAllSizes(dpi_scale);
+    style.FontScaleDpi = dpi_scale;
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 130");
 
@@ -97,6 +103,16 @@ void Debugger::draw_controls() {
     ImGui::EndDisabled();
 
     ImGui::SameLine();
+    ImGui::BeginDisabled(status != DebugStatus::READY || run_active() || at_run_statement());
+    if (ImGui::Button("Next run")) to_next_run();
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!run_active());
+    if (ImGui::Button("Finish run")) finish_run();
+    ImGui::EndDisabled();
+
+    ImGui::SameLine();
     ImGui::BeginDisabled();
     ImGui::Button("Continue");
     ImGui::EndDisabled();
@@ -111,7 +127,9 @@ void Debugger::draw_controls() {
 
 void Debugger::draw_source() {
     ImGui::Begin(("Source: " + path).c_str(), nullptr, panel_flags);
+    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.25f);
     source_view.Render("source");
+    ImGui::PopFont();
     ImGui::End();
 }
 

@@ -6,8 +6,6 @@
 #include "ast_printer.h"
 #include "tm_error.h"
 
-static constexpr int STEP_LIMIT = 10000;
-
 void Interpreter::interpret(const std::vector<std::unique_ptr<Stmt>>& statements) {
     try {
         for (const auto& s : statements) execute(*s);

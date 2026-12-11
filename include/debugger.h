@@ -26,6 +26,10 @@ public:
 
 private:
     void step();
+    void finish_run();
+    void to_next_run();
+    bool at_run_statement() const;
+    bool run_active() const;
     void start_run(const Run& run);
     void step_tm(DebugFrame& frame);
     void end_run(RunOutcome outcome);
