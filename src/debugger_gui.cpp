@@ -112,8 +112,13 @@ void Debugger::draw() {
     place_panel(ImVec2(side_x, body_y), ImVec2(side_width, tape_height));
     draw_tape();
 
-    place_panel(ImVec2(side_x, body_y + tape_height), ImVec2(side_width, area.y - controls_height - tape_height));
+    float lower_height = area.y - controls_height - tape_height;
+    float machine_height = lower_height * 0.5f;
+    place_panel(ImVec2(side_x, body_y + tape_height), ImVec2(side_width, machine_height));
     draw_machine();
+
+    place_panel(ImVec2(side_x, body_y + tape_height + machine_height), ImVec2(side_width, lower_height - machine_height));
+    draw_output();
 }
 
 void Debugger::draw_controls() {
@@ -132,15 +137,14 @@ void Debugger::draw_controls() {
             "Run the current machine until it halts\nand stops back in the CTM that called it.")) {
         step_out();
     }
-    if (control_button("Next run", ready && !is_run_active() && !at_run_statement(),
-            "Run the statements up to the next run(...)\nand stop before it starts.")) {
-        to_next_run();
-    }
     if (control_button("Finish run", is_run_active(),
-            "Run the current run to its end:\nhalt, stuck or the step limit.")) {
+            "Run the current run to its end, ignoring breakpoints:\nhalt, stuck or the step limit.")) {
         finish_run();
     }
-    control_button("Continue", false, "Not available yet: will run until a breakpoint.");
+    if (control_button("Continue", ready,
+            "Run until a breakpoint, an error or the end of the program.\nClick next to a line number to set a breakpoint.")) {
+        continue_run();
+    }
     if (control_button("Reset", true, "Start the program over from the first statement.")) {
         reset();
     }
@@ -154,6 +158,37 @@ void Debugger::draw_source() {
     source_view.Render("source");
     ImGui::PopFont();
     ImGui::End();
+}
+
+void Debugger::draw_output() {
+    ImGui::Begin("Output", nullptr, panel_flags | ImGuiWindowFlags_HorizontalScrollbar);
+    if (output.empty()) ImGui::TextDisabled("Run results and errors appear here");
+    for (const OutputLine& line : output) {
+        if (line.is_error) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 110, 110, 255));
+        ImGui::TextUnformatted(line.text.c_str());
+        if (line.is_error) ImGui::PopStyleColor();
+    }
+    if (scroll_output_to_bottom) {
+        ImGui::SetScrollHereY(1.0f);
+        scroll_output_to_bottom = false;
+    }
+    ImGui::End();
+}
+
+// called by the source view for every visible line, the editor counts lines from 0
+void Debugger::draw_breakpoint_cell(const TextEditor::Decorator& cell) {
+    int line = static_cast<int>(cell.line) + 1;
+    if (!breakable_lines.count(line)) return;
+
+    ImVec2 corner = ImGui::GetCursorScreenPos();
+    if (ImGui::InvisibleButton("breakpoint", ImVec2(cell.width, cell.height))) {
+        if (!breakpoints.erase(line)) breakpoints.insert(line);
+    }
+    ImVec2 center(corner.x + cell.width * 0.5f, corner.y + cell.height * 0.5f);
+    float radius = cell.height * 0.3f;
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    if (breakpoints.count(line)) draw_list->AddCircleFilled(center, radius, IM_COL32(230, 60, 60, 255));
+    else if (ImGui::IsItemHovered()) draw_list->AddCircleFilled(center, radius, IM_COL32(230, 60, 60, 90));
 }
 
 void Debugger::draw_tape() {

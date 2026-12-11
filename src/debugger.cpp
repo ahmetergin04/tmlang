@@ -33,12 +33,48 @@ Debugger::Debugger(std::vector<std::unique_ptr<Stmt>> program, std::string sourc
     source_view.SetReadOnlyEnabled(true);
     source_view.SetShowWhitespacesEnabled(false);
     source_view.SetLanguage(tmlang_language());
+    source_view.SetLineDecorator(2, [this](TextEditor::Decorator& cell) { draw_breakpoint_cell(cell); });
+    collect_breakable_lines();
     reset();
+}
+
+// the lines the debugger can stop on: statements, tm transitions and ctm rows
+void Debugger::collect_breakable_lines() {
+    for (const auto& statement : program) {
+        breakable_lines.insert(statement->line());
+        if (auto* function = dynamic_cast<const Transition_fun*>(statement.get())) {
+            for (const Transition& transition : function->transitions) breakable_lines.insert(transition.state.line);
+        }
+        else if (auto* ctm = dynamic_cast<const Composite_tm*>(statement.get())) {
+            for (const Ctm_row& row : ctm->rows) breakable_lines.insert(row.state.line);
+        }
+    }
+}
+
+// the line of what runs next, a ctm row only counts before its first action
+bool Debugger::at_breakpoint() const {
+    if (status != DebugStatus::READY || run_outcome) return false;
+    int line = 0;
+    if (frames.empty()) {
+        line = program[statement_index]->line();
+    }
+    else if (frames.back().tm) {
+        if (std::optional<TmStep> next = next_tm_step()) line = next->action.line;
+    }
+    else if (frames.back().chain_index == 0) {
+        line = frames.back().row->line;
+    }
+    return breakpoints.count(line) > 0;
+}
+
+void Debugger::continue_run() {
+    do step(); while (status == DebugStatus::READY && !at_breakpoint());
 }
 
 void Debugger::reset() {
     env = Environment{};
     status = DebugStatus::READY;
+    output.clear();
     leave_run();
     move_to(0, "");
 }
@@ -66,6 +102,7 @@ void Debugger::step() {
         status = DebugStatus::ERROR;
         error_line = error.tok.line;
         status_text = "Error on line " + std::to_string(error_line) + ": " + error.what();
+        add_output(status_text, true);
         update_marker();
     }
 }
@@ -82,15 +119,6 @@ void Debugger::step_out() {
 
 void Debugger::finish_run() {
     while (is_run_active() && status == DebugStatus::READY) step();
-}
-
-void Debugger::to_next_run() {
-    do step(); while (status == DebugStatus::READY && frames.empty() && !at_run_statement());
-}
-
-bool Debugger::at_run_statement() const {
-    return frames.empty() && status == DebugStatus::READY
-        && dynamic_cast<const Run*>(program[statement_index].get()) != nullptr;
 }
 
 bool Debugger::is_run_active() const {
@@ -204,8 +232,16 @@ void Debugger::return_from_frame(const State& halt_state) {
 
 void Debugger::end_run(RunOutcome outcome) {
     run_outcome = outcome;
+    add_output("run(" + current_run->machine.lexeme + ", " + current_run->tape.lexeme + "): "
+        + format_outcome(outcome, exec, exec.steps), false);
+    add_output(format_tape(exec), false);
     update_run_status();
     update_marker();
+}
+
+void Debugger::add_output(const std::string& text, bool is_error) {
+    output.push_back({text, is_error});
+    scroll_output_to_bottom = true;
 }
 
 void Debugger::leave_run() {
