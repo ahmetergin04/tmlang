@@ -20,16 +20,12 @@ struct OutputLine {
     bool is_error = false;
 };
 
-// one running machine: a tm (tm, state) or a ctm (ctm, row, chain_index)
-// frames are needed to house machines for the case where a ctm might call other ctms
-// so frames are kept in a stack with push and pop like function frames
-struct DebugFrame {
-    std::string machine;
-    const TMachine* tm = nullptr;
-    State state;
-    const Ctm* ctm = nullptr;
-    const CtmRow* row = nullptr;
-    size_t chain_index = 0;
+// one independent execution path during a run (single branch for tm/ctm, multiple for ndtm)
+struct DebugBranch {
+    int id = 1;
+    RunExec exec;
+    std::vector<ExecFrame> frames;
+    std::optional<RunOutcome> outcome;
 };
 
 class Debugger {
@@ -39,24 +35,34 @@ public:
 
 private:
     void step();
+    void step_selected_branch();
     void step_over();
     void step_out();
     void finish_run();
     void continue_run();
     bool at_breakpoint() const;
+    bool is_branch_at_breakpoint(const DebugBranch& branch) const;
+    std::optional<size_t> branch_at_breakpoint() const;
     void collect_breakable_lines();
     void draw_breakpoint_cell(const TextEditor::Decorator& cell);
     bool is_run_active() const;
+    bool can_step_selected() const;
+    bool all_branches_finished() const;
+    size_t active_branch_count() const;
     void start_run(const Run& run);
-    void push_frame(const std::string& machine);
-    void step_tm(DebugFrame& frame);
-    void step_ctm(DebugFrame& frame);
-    void return_from_frame(const State& halt_state);
-    void end_run(RunOutcome outcome);
+    void push_frame(DebugBranch& branch, const std::string& machine);
+    void step_branch(size_t branch_index);
+    void step_tm(size_t branch_index);
+    void step_ctm(size_t branch_index);
+    void return_from_frame(size_t branch_index, const State& halt_state);
+    void end_branch(size_t branch_index, RunOutcome outcome);
+    void finish_run_output();
+    std::string format_run_summary_text() const;
     void add_output(const std::string& text, bool is_error);
     void leave_run();
-    std::optional<TmStep> next_tm_step() const;
-    std::string call_path() const;
+    std::optional<TmStep> next_tm_step(const DebugBranch& branch) const;
+    std::string call_path(const DebugBranch& branch) const;
+    void select_branch(size_t index);
     void reset();
     void move_to(size_t index, const std::string& note);
     void update_run_status();
@@ -81,9 +87,11 @@ private:
     int error_line = 0;
 
     const Run* current_run = nullptr;
-    RunExec exec;
-    std::vector<DebugFrame> frames;
-    std::optional<RunOutcome> run_outcome;
+    std::vector<DebugBranch> branches;
+    size_t selected_branch = 0;
+    int next_branch_id = 1;
+    bool branch_limit_hit = false;
+    bool run_finished = false;
     bool scroll_tape_to_head = false;
 
     std::vector<OutputLine> output;

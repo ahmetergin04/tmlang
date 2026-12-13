@@ -51,24 +51,49 @@ void Debugger::collect_breakable_lines() {
     }
 }
 
-// the line of what runs next, a ctm row only counts before its first action
-bool Debugger::at_breakpoint() const {
-    if (status != DebugStatus::READY || run_outcome) return false;
+// the line of what runs next, a ctm/ndtm row only counts before its first action
+bool Debugger::is_branch_at_breakpoint(const DebugBranch& branch) const {
+    if (branch.outcome || branch.frames.empty()) return false;
     int line = 0;
-    if (frames.empty()) {
-        line = program[statement_index]->line();
+    const ExecFrame& top = branch.frames.back();
+    if (top.tm) {
+        if (std::optional<TmStep> next = next_tm_step(branch)) line = next->action.line;
     }
-    else if (frames.back().tm) {
-        if (std::optional<TmStep> next = next_tm_step()) line = next->action.line;
-    }
-    else if (frames.back().chain_index == 0) {
-        line = frames.back().row->line;
+    else if (top.chain_index == 0) {
+        line = top.row->line;
     }
     return breakpoints.count(line) > 0;
 }
 
+std::optional<size_t> Debugger::branch_at_breakpoint() const {
+    if (status != DebugStatus::READY || !is_run_active()) return std::nullopt;
+    if (selected_branch < branches.size() && is_branch_at_breakpoint(branches[selected_branch])) {
+        return selected_branch;
+    }
+    for (size_t i = 0; i < branches.size(); ++i) {
+        if (is_branch_at_breakpoint(branches[i])) return i;
+    }
+    return std::nullopt;
+}
+
+bool Debugger::at_breakpoint() const {
+    if (status != DebugStatus::READY || run_finished) return false;
+    if (!is_run_active()) {
+        return statement_index < program.size() && breakpoints.count(program[statement_index]->line()) > 0;
+    }
+    return branch_at_breakpoint().has_value();
+}
+
 void Debugger::continue_run() {
-    do step(); while (status == DebugStatus::READY && !at_breakpoint());
+    do {
+        step();
+        if (auto hit = branch_at_breakpoint()) {
+            if (selected_branch != *hit) {
+                select_branch(*hit);
+            }
+            break;
+        }
+    } while (status == DebugStatus::READY && (is_run_active() || !at_breakpoint()));
 }
 
 void Debugger::reset() {
@@ -82,13 +107,24 @@ void Debugger::reset() {
 void Debugger::step() {
     if (status != DebugStatus::READY) return;
     try {
-        if (run_outcome) {
+        if (run_finished) {
             leave_run();
             move_to(statement_index + 1, "");
         }
-        else if (!frames.empty()) {
-            if (frames.back().tm) step_tm(frames.back());
-            else step_ctm(frames.back());
+        else if (is_run_active()) {
+            // Snapshot initial branch count so newly forked branches begin on the next step (BFS wave).
+            size_t count = branches.size();
+            for (size_t i = 0; i < count; ++i) {
+                if (!branches[i].outcome) step_branch(i);
+            }
+            scroll_tape_to_head = true;
+            if (all_branches_finished()) {
+                finish_run_output();
+            }
+            else {
+                update_run_status();
+                update_marker();
+            }
         }
         else if (auto* run = dynamic_cast<Run*>(program[statement_index].get())) {
             start_run(*run);
@@ -107,14 +143,38 @@ void Debugger::step() {
     }
 }
 
+void Debugger::step_selected_branch() {
+    if (status != DebugStatus::READY || !can_step_selected()) return;
+    step_branch(selected_branch);
+    scroll_tape_to_head = true;
+    if (all_branches_finished()) {
+        finish_run_output();
+    }
+    else {
+        update_run_status();
+        update_marker();
+    }
+}
+
 void Debugger::step_over() {
-    size_t depth = frames.size();
-    do step(); while (is_run_active() && status == DebugStatus::READY && frames.size() > depth);
+    if (!can_step_selected()) {
+        if (is_run_active()) step();
+        return;
+    }
+    size_t depth = branches[selected_branch].frames.size();
+    do {
+        step_selected_branch();
+    } while (is_run_active() && status == DebugStatus::READY && can_step_selected()
+             && branches[selected_branch].frames.size() > depth);
 }
 
 void Debugger::step_out() {
-    size_t depth = frames.size();
-    do step(); while (is_run_active() && status == DebugStatus::READY && frames.size() >= depth);
+    if (!can_step_selected()) return;
+    size_t depth = branches[selected_branch].frames.size();
+    do {
+        step_selected_branch();
+    } while (is_run_active() && status == DebugStatus::READY && can_step_selected()
+             && branches[selected_branch].frames.size() >= depth);
 }
 
 void Debugger::finish_run() {
@@ -122,119 +182,195 @@ void Debugger::finish_run() {
 }
 
 bool Debugger::is_run_active() const {
-    return !frames.empty() && !run_outcome;
+    return current_run != nullptr && !run_finished;
+}
+
+bool Debugger::can_step_selected() const {
+    return is_run_active() && selected_branch < branches.size() && !branches[selected_branch].outcome;
+}
+
+bool Debugger::all_branches_finished() const {
+    for (const DebugBranch& b : branches) {
+        if (!b.outcome) return false;
+    }
+    return !branches.empty();
+}
+
+size_t Debugger::active_branch_count() const {
+    size_t active = 0;
+    for (const DebugBranch& b : branches) {
+        if (!b.outcome) ++active;
+    }
+    return active;
 }
 
 void Debugger::start_run(const Run& run) {
-    exec = interpreter.start_run(run);
+    RunExec initial_exec = interpreter.start_run(run);
     current_run = &run;
-    push_frame(run.machine.lexeme);
+    branches.clear();
+    selected_branch = 0;
+    next_branch_id = 1;
+    branch_limit_hit = false;
+    run_finished = false;
+
+    DebugBranch initial;
+    initial.id = next_branch_id++;
+    initial.exec = std::move(initial_exec);
+    push_frame(initial, run.machine.lexeme);
+    branches.push_back(std::move(initial));
+
     scroll_tape_to_head = true;
     update_run_status();
     update_marker();
 }
 
-void Debugger::push_frame(const std::string& machine) {
+void Debugger::push_frame(DebugBranch& branch, const std::string& machine) {
     if (auto found_ctm = env.ctms.find(machine); found_ctm != env.ctms.end()) {
         const Ctm& ctm = found_ctm->second;
-        frames.push_back({machine, nullptr, "", &ctm, &ctm.rows[0], 0});
+        branch.frames.push_back({machine, nullptr, "", &ctm, &ctm.rows[0], 0});
     }
     else {
         const TMachine& tm = env.machines.at(machine);
-        frames.push_back({machine, &tm, tm.start_state});
+        branch.frames.push_back({machine, &tm, tm.start_state, nullptr, nullptr, 0});
     }
 }
 
-// same order of checks as Interpreter::run_tm
-void Debugger::step_tm(DebugFrame& frame) {
+void Debugger::step_branch(size_t branch_index) {
+    if (branches[branch_index].frames.back().tm) {
+        step_tm(branch_index);
+    }
+    else {
+        step_ctm(branch_index);
+    }
+}
+
+// same order of checks as Interpreter::step_tm_branch
+void Debugger::step_tm(size_t branch_index) {
+    DebugBranch& branch = branches[branch_index];
+    ExecFrame& frame = branch.frames.back();
     if (is_halt(frame.state)) {
-        return_from_frame(frame.state);
+        return_from_frame(branch_index, frame.state);
         return;
     }
-    if (exec.steps == STEP_LIMIT) {
-        end_run({RunStatus::STEP_LIMIT, frame.state});
+    if (branch.exec.steps == STEP_LIMIT) {
+        end_branch(branch_index, {RunStatus::STEP_LIMIT, frame.state});
         return;
     }
-    std::optional<TmStep> next = find_tm_step(*frame.tm, frame.state, exec.tape[exec.head]);
+    std::optional<TmStep> next = find_tm_step(*frame.tm, frame.state, branch.exec.tape[branch.exec.head]);
     if (!next) {
-        end_run({RunStatus::STUCK, frame.state});
+        end_branch(branch_index, {RunStatus::STUCK, frame.state});
         return;
     }
-    apply_tm_action(exec, next->action);
+    apply_tm_action(branch.exec, next->action);
     frame.state = next->action.next;
-    scroll_tape_to_head = true;
 
     if (is_halt(frame.state)) {
-        return_from_frame(frame.state);
+        return_from_frame(branch_index, frame.state);
         return;
     }
-    if (exec.steps == STEP_LIMIT) {
-        end_run({RunStatus::STEP_LIMIT, frame.state});
+    if (branch.exec.steps == STEP_LIMIT) {
+        end_branch(branch_index, {RunStatus::STEP_LIMIT, frame.state});
         return;
     }
-    update_run_status();
-    update_marker();
 }
 
-// one action of the chain, same order of checks as Interpreter::run_ctm
-void Debugger::step_ctm(DebugFrame& frame) {
-    if (exec.steps == STEP_LIMIT) {
-        end_run({RunStatus::STEP_LIMIT, frame.row->label});
+// one action of the chain, same order of checks as Interpreter::step_ctm_branch
+void Debugger::step_ctm(size_t branch_index) {
+    DebugBranch& branch = branches[branch_index];
+    ExecFrame& frame = branch.frames.back();
+    if (branch.exec.steps == STEP_LIMIT) {
+        end_branch(branch_index, {RunStatus::STEP_LIMIT, frame.row->label});
         return;
     }
     const CtmAction& action = frame.row->chain[frame.chain_index];
     switch (action.type) {
         case CtmActionType::CALL_TM:
         case CtmActionType::CALL_CTM:
-            ++frame.chain_index;          // before the push: push_back can move the frames
-            push_frame(action.name);
+            ++frame.chain_index;          // before push_back: push_back can reallocate branch.frames
+            push_frame(branch, action.name);
             break;
 
         case CtmActionType::HALT:
-            return_from_frame(action.name);
+            return_from_frame(branch_index, action.name);
             return;
 
         case CtmActionType::GOTO: {
-            apply_ctm_action(exec, action);
-            const CtmRow* next_row = interpreter.pick_row(*frame.ctm, action.name, exec);
-            if (!next_row) {
-                end_run({RunStatus::STUCK, action.name});
+            apply_ctm_action(branch.exec, action);
+            std::vector<const CtmRow*> matches = interpreter.pick_rows(*frame.ctm, action.name, branch.exec);
+            if (matches.empty()) {
+                end_branch(branch_index, {RunStatus::STUCK, action.name});
                 return;
             }
-            frame.row = next_row;
-            frame.chain_index = 0;
+            for (size_t i = 1; i < matches.size(); ++i) {
+                if (branches.size() >= MAX_BRANCHES) {
+                    branch_limit_hit = true;
+                    break;
+                }
+                // Copy before mutating branches[branch_index]; push_back may reallocate branches.
+                DebugBranch forked;
+                forked.id = next_branch_id++;
+                forked.exec = branches[branch_index].exec;
+                forked.frames = branches[branch_index].frames;
+                forked.frames.back().row = matches[i];
+                forked.frames.back().chain_index = 0;
+                branches.push_back(std::move(forked));
+            }
+            branches[branch_index].frames.back().row = matches[0];
+            branches[branch_index].frames.back().chain_index = 0;
             break;
         }
 
         default:
-            if (!apply_ctm_action(exec, action)) {
-                end_run({RunStatus::STUCK, frame.row->label});
+            if (!apply_ctm_action(branch.exec, action)) {
+                end_branch(branch_index, {RunStatus::STUCK, frame.row->label});
                 return;
             }
             ++frame.chain_index;
             break;
     }
-    scroll_tape_to_head = true;
-    update_run_status();
-    update_marker();
 }
 
-// a halted machine hands control back to its caller, the last one ends the run
-void Debugger::return_from_frame(const State& halt_state) {
-    if (frames.size() == 1) {
-        end_run({RunStatus::HALTED, halt_state});
+// a halted machine hands control back to its caller, the last one ends the branch
+void Debugger::return_from_frame(size_t branch_index, const State& halt_state) {
+    DebugBranch& branch = branches[branch_index];
+    if (branch.frames.size() == 1) {
+        end_branch(branch_index, {RunStatus::HALTED, halt_state});
         return;
     }
-    frames.pop_back();
-    update_run_status();
-    update_marker();
+    branch.frames.pop_back();
 }
 
-void Debugger::end_run(RunOutcome outcome) {
-    run_outcome = outcome;
-    add_output("run(" + current_run->machine.lexeme + ", " + current_run->tape.lexeme + "): "
-        + format_outcome(outcome, exec, exec.steps), false);
-    add_output(format_tape(exec), false);
+void Debugger::end_branch(size_t branch_index, RunOutcome outcome) {
+    branches[branch_index].outcome = outcome;
+}
+
+std::string Debugger::format_run_summary_text() const {
+    if (branches.size() == 1 && !branch_limit_hit) {
+        const DebugBranch& only = branches.front();
+        return "run(" + current_run->machine.lexeme + ", " + current_run->tape.lexeme + "): "
+            + format_outcome(*only.outcome, only.exec, only.exec.steps);
+    }
+    std::vector<BranchSummary> summaries;
+    summaries.reserve(branches.size());
+    for (const DebugBranch& b : branches) {
+        summaries.push_back({b.id, *b.outcome, b.exec.steps});
+    }
+    return format_run_summary(current_run->machine.lexeme, current_run->tape.lexeme, summaries, branch_limit_hit);
+}
+
+void Debugger::finish_run_output() {
+    run_finished = true;
+    add_output(format_run_summary_text(), false);
+    if (branches.size() == 1 && !branch_limit_hit) {
+        add_output(format_tape(branches.front().exec), false);
+    }
+    else {
+        for (const DebugBranch& b : branches) {
+            add_output("  branch " + std::to_string(b.id) + ": "
+                + format_outcome(*b.outcome, b.exec, b.exec.steps), false);
+            add_output("    " + format_tape(b.exec), false);
+        }
+    }
     update_run_status();
     update_marker();
 }
@@ -246,23 +382,34 @@ void Debugger::add_output(const std::string& text, bool is_error) {
 
 void Debugger::leave_run() {
     current_run = nullptr;
-    frames.clear();
-    run_outcome.reset();
+    branches.clear();
+    selected_branch = 0;
+    next_branch_id = 1;
+    branch_limit_hit = false;
+    run_finished = false;
 }
 
-std::optional<TmStep> Debugger::next_tm_step() const {
-    if (!is_run_active() || !frames.back().tm) return std::nullopt;
-    const DebugFrame& frame = frames.back();
-    return find_tm_step(*frame.tm, frame.state, exec.tape[exec.head]);
+std::optional<TmStep> Debugger::next_tm_step(const DebugBranch& branch) const {
+    if (branch.outcome || branch.frames.empty() || !branch.frames.back().tm) return std::nullopt;
+    const ExecFrame& frame = branch.frames.back();
+    return find_tm_step(*frame.tm, frame.state, branch.exec.tape[branch.exec.head]);
 }
 
-std::string Debugger::call_path() const {
+std::string Debugger::call_path(const DebugBranch& branch) const {
     std::string path;
-    for (const DebugFrame& frame : frames) {
+    for (const ExecFrame& frame : branch.frames) {
         if (!path.empty()) path += " > ";
         path += frame.machine;
     }
     return path;
+}
+
+void Debugger::select_branch(size_t index) {
+    if (index >= branches.size()) return;
+    selected_branch = index;
+    scroll_tape_to_head = true;
+    update_run_status();
+    update_marker();
 }
 
 void Debugger::move_to(size_t index, const std::string& note) {
@@ -278,14 +425,23 @@ void Debugger::move_to(size_t index, const std::string& note) {
 }
 
 void Debugger::update_run_status() {
+    if (run_finished) {
+        status_text = format_run_summary_text();
+        return;
+    }
     status_text = "run(" + current_run->machine.lexeme + ", " + current_run->tape.lexeme + "): ";
-    if (run_outcome) {
-        status_text += format_outcome(*run_outcome, exec, exec.steps);
+    const DebugBranch& branch = branches[selected_branch];
+    if (branches.size() > 1) {
+        status_text += "[branch " + std::to_string(branch.id) + "/" + std::to_string(branches.size())
+            + ", " + std::to_string(active_branch_count()) + " active] ";
+    }
+    if (branch.outcome) {
+        status_text += format_outcome(*branch.outcome, branch.exec, branch.exec.steps);
     }
     else {
-        const DebugFrame& frame = frames.back();
-        status_text += call_path() + (frame.tm ? " in state " + frame.state : " in row " + frame.row->label)
-            + ", " + std::to_string(exec.steps) + " steps";
+        const ExecFrame& frame = branch.frames.back();
+        status_text += call_path(branch) + (frame.tm ? " in state " + frame.state : " in row " + frame.row->label)
+            + ", " + std::to_string(branch.exec.steps) + " steps";
     }
 }
 
@@ -302,17 +458,20 @@ void Debugger::update_marker() {
     int line = program[statement_index]->line();
     source_view.AddMarker(line - 1, IM_COL32(255, 220, 0, 255), IM_COL32(120, 100, 0, 120), "", "");
 
-    if (is_run_active()) {
-        for (size_t i = 0; i + 1 < frames.size(); ++i) {
-            source_view.AddMarker(frames[i].row->line - 1, IM_COL32(150, 150, 150, 255), IM_COL32(70, 70, 70, 120),
-                "", "calling " + frames[i + 1].machine);
-        }
-        const DebugFrame& frame = frames.back();
-        std::optional<TmStep> next = next_tm_step();
-        if (frame.ctm) line = frame.row->line;
-        else if (next && next->action.line > 0) line = next->action.line;
-        if (line != program[statement_index]->line()) {
-            source_view.AddMarker(line - 1, IM_COL32(80, 180, 255, 255), IM_COL32(30, 80, 140, 120), "", "next");
+    if (is_run_active() && selected_branch < branches.size()) {
+        const DebugBranch& branch = branches[selected_branch];
+        if (!branch.outcome && !branch.frames.empty()) {
+            for (size_t i = 0; i + 1 < branch.frames.size(); ++i) {
+                source_view.AddMarker(branch.frames[i].row->line - 1, IM_COL32(150, 150, 150, 255), IM_COL32(70, 70, 70, 120),
+                    "", "calling " + branch.frames[i + 1].machine);
+            }
+            const ExecFrame& frame = branch.frames.back();
+            std::optional<TmStep> next = next_tm_step(branch);
+            if (frame.ctm) line = frame.row->line;
+            else if (next && next->action.line > 0) line = next->action.line;
+            if (line != program[statement_index]->line()) {
+                source_view.AddMarker(line - 1, IM_COL32(80, 180, 255, 255), IM_COL32(30, 80, 140, 120), "", "next");
+            }
         }
     }
     source_view.ScrollToLine(line - 1);

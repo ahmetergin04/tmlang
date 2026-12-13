@@ -45,10 +45,18 @@ struct Branch {
     BranchTrace trace;
 };
 
-// helpers for printing by the interpreter
+struct BranchSummary {
+    int id;
+    RunOutcome outcome;
+    int steps;
+};
+
+// helpers for printing by the interpreter and debugger
 std::string format_tape(const RunExec& execution);
 std::string format_outcome(const RunOutcome& outcome, const RunExec& execution, int steps);
 std::string format_move(token_type move);
+std::string format_run_summary(const std::string& machine, const std::string& tape,
+                               const std::vector<BranchSummary>& branches, bool branch_limit_hit);
 
 class Interpreter : public Visitor {
 public:

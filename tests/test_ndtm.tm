@@ -12,9 +12,13 @@ ndtm has_a(ab) = {
 };
 
 tape t_ba(ab)      = {~, #, "b", "a"};
-tape t_bb(ab)      = {~, #, "b", "b", "a"};
+tape t_bb(ab)      = {~, #, "b", "b"};
 tape t_empty_ab(ab)= {~, #};
+tape t_long_yes(ab)= {~, #, "b","b","b","b","b","b","b","b","a","b","b"};
+tape t_long_no(ab)= {~, #, "b","b","b","b","b","b","b","b","b","b","b"};
 
 run(has_a, t_ba);
 run(has_a, t_bb);
 run(has_a, t_empty_ab);
+run(has_a, t_long_yes);
+run(has_a, t_long_no);

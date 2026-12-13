@@ -83,14 +83,47 @@ void Interpreter::record_branch_transition(Branch& branch, const std::string& de
     current_trace_node(branch)->children.push_back({description + "  |  " + format_tape(branch.exec), {}});
 }
 
-static const Branch* find_best_halt(const std::vector<Branch>& branches, const std::string& halt_name) {
-    const Branch* best = nullptr;
-    for (const Branch& b : branches) {
-        if (b.outcome->status == RunStatus::HALTED && b.outcome->stop_state == halt_name) {
-            if (!best || b.exec.steps < best->exec.steps) best = &b;
+static const BranchSummary* find_best_halt(const std::vector<BranchSummary>& branches, const std::string& halt_name) {
+    const BranchSummary* best = nullptr;
+    for (const BranchSummary& b : branches) {
+        if (b.outcome.status == RunStatus::HALTED && b.outcome.stop_state == halt_name) {
+            if (!best || b.steps < best->steps) best = &b;
         }
     }
     return best;
+}
+
+std::string format_run_summary(const std::string& machine, const std::string& tape,
+                               const std::vector<BranchSummary>& branches, bool branch_limit_hit) {
+    const BranchSummary* yes_branch = find_best_halt(branches, "halt_yes");
+    const BranchSummary* halt_branch = yes_branch ? nullptr : find_best_halt(branches, "halt");
+    bool any_step_limit = false;
+    bool any_halt_no = false;
+    for (const BranchSummary& b : branches) {
+        if (b.outcome.status == RunStatus::STEP_LIMIT) any_step_limit = true;
+        if (b.outcome.status == RunStatus::HALTED && b.outcome.stop_state == "halt_no") any_halt_no = true;
+    }
+
+    std::string out = "run(" + machine + ", " + tape + "): ";
+    if (yes_branch) {
+        out += "halt_yes (branch " + std::to_string(yes_branch->id) + " of " + std::to_string(branches.size())
+             + ", " + std::to_string(yes_branch->steps) + " steps)";
+    } else if (halt_branch) {
+        out += "halt (branch " + std::to_string(halt_branch->id) + " of " + std::to_string(branches.size())
+             + ", " + std::to_string(halt_branch->steps) + " steps)";
+    } else if (branch_limit_hit) {
+        out += "branch limit of " + std::to_string(MAX_BRANCHES) + " reached without accepting";
+    } else if (any_step_limit) {
+        out += "did not halt within " + std::to_string(STEP_LIMIT) + " steps across all branches";
+    } else if (any_halt_no) {
+        out += "halt_no (all " + std::to_string(branches.size()) + " branches rejected or stuck)";
+    } else {
+        out += "stuck (all " + std::to_string(branches.size()) + " branches stuck)";
+    }
+    if (branch_limit_hit && (yes_branch || halt_branch)) {
+        out += " [branch limit of " + std::to_string(MAX_BRANCHES) + " reached]";
+    }
+    return out;
 }
 
 void Interpreter::print_run_results(const Run& run, const std::vector<Branch>& branches, bool branch_limit_hit) {
@@ -105,35 +138,12 @@ void Interpreter::print_run_results(const Run& run, const std::vector<Branch>& b
         return;
     }
 
-    const Branch* yes_branch = find_best_halt(branches, "halt_yes");
-    const Branch* halt_branch = yes_branch ? nullptr : find_best_halt(branches, "halt");
-    bool any_step_limit = false;
-    bool any_halt_no = false;
+    std::vector<BranchSummary> summaries;
+    summaries.reserve(branches.size());
     for (const Branch& b : branches) {
-        if (b.outcome->status == RunStatus::STEP_LIMIT) any_step_limit = true;
-        if (b.outcome->status == RunStatus::HALTED && b.outcome->stop_state == "halt_no") any_halt_no = true;
+        summaries.push_back({b.id, *b.outcome, b.exec.steps});
     }
-
-    std::cout << "run(" << run.machine.lexeme << ", " << run.tape.lexeme << "): ";
-    if (yes_branch) {
-        std::cout << "halt_yes (branch " << yes_branch->id << " of " << branches.size()
-                  << ", " << yes_branch->exec.steps << " steps)";
-    } else if (halt_branch) {
-        std::cout << "halt (branch " << halt_branch->id << " of " << branches.size()
-                  << ", " << halt_branch->exec.steps << " steps)";
-    } else if (branch_limit_hit) {
-        std::cout << "branch limit of " << MAX_BRANCHES << " reached without accepting";
-    } else if (any_step_limit) {
-        std::cout << "did not halt within " << STEP_LIMIT << " steps across all branches";
-    } else if (any_halt_no) {
-        std::cout << "halt_no (all " << branches.size() << " branches rejected or stuck)";
-    } else {
-        std::cout << "stuck (all " << branches.size() << " branches stuck)";
-    }
-    if (branch_limit_hit && (yes_branch || halt_branch)) {
-        std::cout << " [branch limit of " << MAX_BRANCHES << " reached]";
-    }
-    std::cout << '\n';
+    std::cout << format_run_summary(run.machine.lexeme, run.tape.lexeme, summaries, branch_limit_hit) << '\n';
 
     for (const Branch& b : branches) {
         std::cout << "  branch " << b.id << ": "
