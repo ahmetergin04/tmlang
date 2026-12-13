@@ -44,6 +44,7 @@ std::string token::to_string() const {
         case DIFFERENCE : s = "DIFFERENCE"; break;
         case BANG : s = "BANG"; break;
         case SCOPE_RESOLUTION_OPERATOR : s = "SCOPE_RESOLUTION_OPERATOR"; break;
+        case NDTM : s = "NDTM"; break;
         case NUMBER : s = "NUMBER(" + this->lexeme+ ")"; break;
         case ENDOFFILE : s = "ENDOFFILE"; break;
         case IDENTIFIER : s = "IDENTIFIER(" + this->lexeme+ ")";break;

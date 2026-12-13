@@ -93,9 +93,10 @@ struct Composite_tm : public Stmt {
     token name;
     std::unique_ptr<expr> alphabet; // can be null for "_"
     std::vector<Ctm_row> rows;
+    bool is_ndtm = false;
 
-    Composite_tm(token name, std::unique_ptr<expr> alphabet, std::vector<Ctm_row> rows)
-        : name(name), alphabet(std::move(alphabet)), rows(std::move(rows)) {}
+    Composite_tm(token name, std::unique_ptr<expr> alphabet, std::vector<Ctm_row> rows, bool is_ndtm = false)
+        : name(name), alphabet(std::move(alphabet)), rows(std::move(rows)), is_ndtm(is_ndtm) {}
     
     void accept(Visitor& visitor) override { visitor.visit(*this); }
     int line() const override { return name.line; }

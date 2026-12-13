@@ -1,5 +1,7 @@
 #pragma once
 
+#include <deque>
+#include <optional>
 #include <stdexcept>
 
 #include "stmt.h"
@@ -28,6 +30,21 @@ struct TraceNode {
     std::vector<TraceNode> children;
 };
 
+// per-branch trace state aligned with Branch::frames so forks keep open call nodes
+struct BranchTrace {
+    TraceNode root;
+    std::vector<size_t> call_indices;
+    std::vector<int> call_steps_before;
+};
+
+struct Branch {
+    int id = 1;
+    RunExec exec;
+    std::vector<ExecFrame> frames;
+    std::optional<RunOutcome> outcome;
+    BranchTrace trace;
+};
+
 // helpers for printing by the interpreter
 std::string format_tape(const RunExec& execution);
 std::string format_outcome(const RunOutcome& outcome, const RunExec& execution, int steps);
@@ -40,6 +57,7 @@ public:
 	void execute(Stmt& statement);
 	RunExec start_run(const Run& run);
     const CtmRow* pick_row(const Ctm& ctm, const std::string& label, const RunExec& exec);
+    std::vector<const CtmRow*> pick_rows(const Ctm& ctm, const std::string& label, const RunExec& exec);
 
 private:
 	void visit(Set_Literal& expr) override;
@@ -61,23 +79,26 @@ private:
 	Environment& env;
 	InterpreterOptions options;
 
-	// the node that calls made right now attach under (only used while tracing)
-	TraceNode* current_trace = nullptr;
-
 	Set set_result; // helper member for the 3 different declaration methods of a set (state or alphabet)
 	const std::map<std::string, Set>* set_scope = nullptr;
 
-    // ctm conditions: current_head_symbol goes in, condition_result comes out
+    // ctm/ndtm conditions: current_head_symbol goes in, condition_result comes out
     Symbol current_head_symbol;
     bool condition_result = false;
 
-    RunOutcome run_tm(const TMachine& tm, RunExec& exec);
-    RunOutcome run_ctm(const Ctm& ctm, RunExec& exec);
-    RunOutcome call_machine(const std::string& name, RunExec& exec); // runs a tm or ctm by name, recording it in the trace
+    void push_frame(Branch& branch, const std::string& name);
+    void return_from_frame(Branch& branch, const State& halt_state);
+    void end_branch(Branch& branch, const RunOutcome& outcome);
+    void step_tm_branch(Branch& branch);
+    void step_ctm_branch(Branch& branch, std::deque<Branch>& active, int& next_branch_id, bool& branch_limit_hit);
+    void step_branch(Branch& branch, std::deque<Branch>& active, int& next_branch_id, bool& branch_limit_hit);
 
-	void print_result(const Run& s, const RunOutcome& o, const RunExec& x);
+    TraceNode* current_trace_node(Branch& branch);
+    void finish_trace_frame(Branch& branch, const ExecFrame& frame, const RunOutcome& outcome);
+    void record_branch_transition(Branch& branch, const std::string& description);
+
+	void print_run_results(const Run& run, const std::vector<Branch>& branches, bool branch_limit_hit);
 	void print_trace(const TraceNode& node, const std::string& prefix, bool is_last);
-	void record_transition(const std::string& description, const RunExec& exec); // adds a leaf under the current call
 
     // helpers
 	Set eval_set(expr& e, const std::map<std::string, Set>& scope);

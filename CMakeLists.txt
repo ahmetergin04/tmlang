@@ -35,7 +35,7 @@ set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
 # Linux: X11 only. It also works on Wayland desktops through XWayland and needs fewer
 # dev packages. Set to ON for native Wayland (needs libwayland-dev, libxkbcommon-dev).
-set(GLFW_BUILD_WAYLAND  OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_WAYLAND  ON CACHE BOOL "" FORCE)
 FetchContent_Declare(glfw
     URL https://github.com/glfw/glfw/archive/refs/tags/3.4.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE

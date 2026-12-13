@@ -95,6 +95,7 @@ bool parser::is_declaration_start() {
         case TRANS_FUN:
         case TM:
         case CTM:
+        case NDTM:
         case TAPE:
         case RUN:
             return true;
@@ -299,22 +300,23 @@ Ctm_row parser::ctm_row() {
     return Ctm_row{label, std::move(cond), std::move(next)};
 }
 
-std::unique_ptr<Stmt> parser::ctm_declaration() {
-    token name = consume(IDENTIFIER, "Expect ctm name.");
-    consume(LEFT_PAREN, "Expect '(' after ctm name.");
+std::unique_ptr<Stmt> parser::ctm_declaration(bool is_ndtm) {
+    const std::string kind = is_ndtm ? "ndtm" : "ctm";
+    token name = consume(IDENTIFIER, "Expect " + kind + " name.");
+    consume(LEFT_PAREN, "Expect '(' after " + kind + " name.");
     std::unique_ptr<expr> alphabet = nullptr;           // "_": any alphabet
     if (!match({UNDERSCORE})) alphabet = set_or_ref();
     consume(RIGHT_PAREN, "Expect ')' after alphabet.");
     consume(EQUAL, "Expect '=' after ')'.");
-    consume(LEFT_BRACE, "Expect '{' before ctm rows.");
+    consume(LEFT_BRACE, "Expect '{' before " + kind + " rows.");
     std::vector<Ctm_row> rows;
     rows.push_back(first_ctm_row());
     while (match({COMMA})) {
         rows.push_back(ctm_row());
     }
-    consume(RIGHT_BRACE, "Expect '}' after ctm rows.");
-    consume(SEMICOLON, "Expect ';' after ctm declaration.");
-    return std::make_unique<Composite_tm>(name, std::move(alphabet), std::move(rows));
+    consume(RIGHT_BRACE, "Expect '}' after " + kind + " rows.");
+    consume(SEMICOLON, "Expect ';' after " + kind + " declaration.");
+    return std::make_unique<Composite_tm>(name, std::move(alphabet), std::move(rows), is_ndtm);
 }
 
 //tape t1(numbers) = {~, #, "1", "2", "3", "3"};
@@ -360,7 +362,8 @@ std::unique_ptr<Stmt> parser::declaration() {
         if (match({STATE_SET})) return state_set_declaration();
         if (match({TRANS_FUN})) return transition_function_declaration();
         if (match({TM})) return tm_declaration();
-        if (match({CTM})) return ctm_declaration();
+        if (match({CTM})) return ctm_declaration(false);
+        if (match({NDTM})) return ctm_declaration(true);
         if (match({TAPE})) return tape_declaration();
         if (match({RUN})) return run_statement();
 

@@ -50,14 +50,104 @@ std::string format_outcome(const RunOutcome& outcome, const RunExec& execution, 
                 + " after " + std::to_string(steps) + " steps";
         case RunStatus::STEP_LIMIT:
             return "did not halt within " + std::to_string(STEP_LIMIT) + " steps (stop_state " + outcome.stop_state + ")";
+        case RunStatus::BRANCH_LIMIT:
+            return "branch limit of " + std::to_string(MAX_BRANCHES) + " reached (stop_state " + outcome.stop_state + ")";
     }
     return "";
 }
 
-void Interpreter::print_result(const Run& run, const RunOutcome& outcome, const RunExec& execution) {
-    std::cout << "run(" << run.machine.lexeme << ", " << run.tape.lexeme << "): "
-              << format_outcome(outcome, execution, execution.steps) << '\n'
-              << format_tape(execution) << '\n';
+static std::string machine_kind_label(const ExecFrame& frame) {
+    if (frame.tm) return "tm";
+    return frame.ctm->is_ndtm ? "ndtm" : "ctm";
+}
+
+TraceNode* Interpreter::current_trace_node(Branch& branch) {
+    TraceNode* node = &branch.trace.root;
+    for (size_t idx : branch.trace.call_indices) {
+        node = &node->children[idx];
+    }
+    return node;
+}
+
+void Interpreter::finish_trace_frame(Branch& branch, const ExecFrame& frame, const RunOutcome& outcome) {
+    int steps_before = branch.trace.call_steps_before.back();
+    TraceNode* node = current_trace_node(branch);
+    node->text = frame.machine + " (" + machine_kind_label(frame) + "): "
+        + format_outcome(outcome, branch.exec, branch.exec.steps - steps_before)
+        + "  |  " + format_tape(branch.exec);
+    branch.trace.call_indices.pop_back();
+    branch.trace.call_steps_before.pop_back();
+}
+
+void Interpreter::record_branch_transition(Branch& branch, const std::string& description) {
+    current_trace_node(branch)->children.push_back({description + "  |  " + format_tape(branch.exec), {}});
+}
+
+static const Branch* find_best_halt(const std::vector<Branch>& branches, const std::string& halt_name) {
+    const Branch* best = nullptr;
+    for (const Branch& b : branches) {
+        if (b.outcome->status == RunStatus::HALTED && b.outcome->stop_state == halt_name) {
+            if (!best || b.exec.steps < best->exec.steps) best = &b;
+        }
+    }
+    return best;
+}
+
+void Interpreter::print_run_results(const Run& run, const std::vector<Branch>& branches, bool branch_limit_hit) {
+    if (branches.size() == 1 && !branch_limit_hit) {
+        const Branch& only = branches.front();
+        std::cout << "run(" << run.machine.lexeme << ", " << run.tape.lexeme << "): "
+                  << format_outcome(*only.outcome, only.exec, only.exec.steps) << '\n'
+                  << format_tape(only.exec) << '\n';
+        if (options.tracing() && !only.trace.root.children.empty()) {
+            print_trace(only.trace.root.children.front(), "", true);
+        }
+        return;
+    }
+
+    const Branch* yes_branch = find_best_halt(branches, "halt_yes");
+    const Branch* halt_branch = yes_branch ? nullptr : find_best_halt(branches, "halt");
+    bool any_step_limit = false;
+    bool any_halt_no = false;
+    for (const Branch& b : branches) {
+        if (b.outcome->status == RunStatus::STEP_LIMIT) any_step_limit = true;
+        if (b.outcome->status == RunStatus::HALTED && b.outcome->stop_state == "halt_no") any_halt_no = true;
+    }
+
+    std::cout << "run(" << run.machine.lexeme << ", " << run.tape.lexeme << "): ";
+    if (yes_branch) {
+        std::cout << "halt_yes (branch " << yes_branch->id << " of " << branches.size()
+                  << ", " << yes_branch->exec.steps << " steps)";
+    } else if (halt_branch) {
+        std::cout << "halt (branch " << halt_branch->id << " of " << branches.size()
+                  << ", " << halt_branch->exec.steps << " steps)";
+    } else if (branch_limit_hit) {
+        std::cout << "branch limit of " << MAX_BRANCHES << " reached without accepting";
+    } else if (any_step_limit) {
+        std::cout << "did not halt within " << STEP_LIMIT << " steps across all branches";
+    } else if (any_halt_no) {
+        std::cout << "halt_no (all " << branches.size() << " branches rejected or stuck)";
+    } else {
+        std::cout << "stuck (all " << branches.size() << " branches stuck)";
+    }
+    if (branch_limit_hit && (yes_branch || halt_branch)) {
+        std::cout << " [branch limit of " << MAX_BRANCHES << " reached]";
+    }
+    std::cout << '\n';
+
+    for (const Branch& b : branches) {
+        std::cout << "  branch " << b.id << ": "
+                  << format_outcome(*b.outcome, b.exec, b.exec.steps) << '\n'
+                  << "    " << format_tape(b.exec) << '\n';
+    }
+
+    if (options.tracing()) {
+        for (const Branch& b : branches) {
+            if (b.trace.root.children.empty()) continue;
+            std::cout << "  [branch " << b.id << " trace]\n";
+            print_trace(b.trace.root.children.front(), "  ", true);
+        }
+    }
 }
 
 // prints one node and its children as an ascii tree
@@ -69,10 +159,6 @@ void Interpreter::print_trace(const TraceNode& node, const std::string& prefix, 
     }
 }
 
-void Interpreter::record_transition(const std::string& description, const RunExec& exec) {
-    current_trace->children.push_back({description + "  |  " + format_tape(exec), {}});
-}
-
 std::string format_move(token_type move) {
     switch (move) {
         case RIGHT_ARROW: return "->";
@@ -81,133 +167,203 @@ std::string format_move(token_type move) {
     }
 }
 
-// every machine call (from run or from a ctm chain) goes through here so the trace sees it
-RunOutcome Interpreter::call_machine(const std::string& name, RunExec& exec) {
-    bool is_ctm = env.ctms.count(name) > 0;
-    auto run_machine = [&] {
-        return is_ctm ? run_ctm(env.ctms.at(name), exec) : run_tm(env.machines.at(name), exec);
-    };
-    if (!options.tracing()) return run_machine();
-
-    // the parent's children only grow after this call returns, so this reference stays valid
-    TraceNode& node = current_trace->children.emplace_back();
-    int steps_before = exec.steps;
-
-    TraceNode* parent = current_trace;
-    current_trace = &node;            // calls made inside this machine attach under it
-    RunOutcome outcome = run_machine();
-    current_trace = parent;
-
-    node.text = name + (is_ctm ? " (ctm): " : " (tm): ")
-        + format_outcome(outcome, exec, exec.steps - steps_before)
-        + "  |  " + format_tape(exec);
-    return outcome;
-}
-
 // helper to check for alphabet rules
 // a (= b
 bool subset(const Set& a, const Set& b) {
     return std::includes(b.begin(), b.end(), a.begin(), a.end());
 }
 
-// run a tm from its start state, with whereever the head is
-RunOutcome Interpreter::run_tm(const TMachine& tm, RunExec& exec) {
-    State state = tm.start_state;
-
-    while (!is_halt(state)) {
-        if (exec.steps == STEP_LIMIT) return {RunStatus::STEP_LIMIT, state};
-
-        Symbol read_symbol = exec.tape[exec.head];
-        std::optional<TmStep> step = find_tm_step(tm, state, read_symbol);
-        if (!step) {
-            return {RunStatus::STUCK, state};
-        }
-
-        const TmAction& a = step->action;
-        apply_tm_action(exec, a);
-
-        if (options.print_transition_trace) {
-            // written like a transition in the language: (state, symbol) |-- (next, write, move)
-            record_transition("(" + state + ", " + read_symbol + ") |-- (" + a.next + ", " + a.write + ", "
-                + format_move(a.action) + ")" + (step->default_blip_rule ? "  [default ~ rule]" : ""), exec);
-        }
-        state = a.next;
+void Interpreter::push_frame(Branch& branch, const std::string& name) {
+    if (auto found_ctm = env.ctms.find(name); found_ctm != env.ctms.end()) {
+        const Ctm& ctm = found_ctm->second;
+        branch.frames.push_back({name, nullptr, "", &ctm, &ctm.rows[0], 0});
+    } else {
+        const TMachine& tm = env.machines.at(name);
+        branch.frames.push_back({name, &tm, tm.start_state, nullptr, nullptr, 0});
     }
-    return {RunStatus::HALTED, state};
+    if (options.tracing()) {
+        TraceNode* parent = current_trace_node(branch);
+        branch.trace.call_indices.push_back(parent->children.size());
+        branch.trace.call_steps_before.push_back(branch.exec.steps);
+        parent->children.emplace_back();
+    }
 }
 
-// the first row with this label whose condition holds for the symbol under the head
-const CtmRow* Interpreter::pick_row(const Ctm& ctm, const std::string& label, const RunExec& exec) {
+void Interpreter::end_branch(Branch& branch, const RunOutcome& outcome) {
+    branch.outcome = outcome;
+    if (options.tracing()) {
+        while (!branch.frames.empty()) {
+            finish_trace_frame(branch, branch.frames.back(), outcome);
+            branch.frames.pop_back();
+        }
+    } else {
+        branch.frames.clear();
+    }
+}
+
+void Interpreter::return_from_frame(Branch& branch, const State& halt_state) {
+    if (options.tracing()) {
+        finish_trace_frame(branch, branch.frames.back(), {RunStatus::HALTED, halt_state});
+    }
+    branch.frames.pop_back();
+    if (branch.frames.empty()) {
+        branch.outcome = RunOutcome{RunStatus::HALTED, halt_state};
+    }
+}
+
+std::vector<const CtmRow*> Interpreter::pick_rows(const Ctm& ctm, const std::string& label, const RunExec& exec) {
     current_head_symbol = exec.tape[exec.head];   // input for the condition visitors
+    std::vector<const CtmRow*> matches;
 
     for (const CtmRow& row : ctm.rows) {
         if (row.label != label) continue;
         row.condition->accept(*this);             // writes condition_result
-        if (condition_result) return &row;
+        if (condition_result) {
+            matches.push_back(&row);
+            if (!ctm.is_ndtm) break;
+        }
     }
-    return nullptr;
+    return matches;
 }
 
-// runs a ctm: execute the > row's chain, then keep jumping to rows by label
-RunOutcome Interpreter::run_ctm(const Ctm& ctm, RunExec& exec) {
-    const CtmRow* row = &ctm.rows[0];   // the > row: the parser puts it first, and its condition is _
+const CtmRow* Interpreter::pick_row(const Ctm& ctm, const std::string& label, const RunExec& exec) {
+    std::vector<const CtmRow*> matches = pick_rows(ctm, label, exec);
+    return matches.empty() ? nullptr : matches.front();
+}
 
-    while (true) {
-        for (const CtmAction& action : row->chain) {
-            if (exec.steps == STEP_LIMIT) {
-                return {RunStatus::STEP_LIMIT, row->label};
+void Interpreter::step_tm_branch(Branch& branch) {
+    ExecFrame& frame = branch.frames.back();
+    if (is_halt(frame.state)) {
+        return_from_frame(branch, frame.state);
+        return;
+    }
+    if (branch.exec.steps == STEP_LIMIT) {
+        end_branch(branch, {RunStatus::STEP_LIMIT, frame.state});
+        return;
+    }
+
+    Symbol read_symbol = branch.exec.tape[branch.exec.head];
+    std::optional<TmStep> step = find_tm_step(*frame.tm, frame.state, read_symbol);
+    if (!step) {
+        end_branch(branch, {RunStatus::STUCK, frame.state});
+        return;
+    }
+
+    const TmAction& a = step->action;
+    apply_tm_action(branch.exec, a);
+
+    if (options.print_transition_trace) {
+        // written like a transition in the language: (state, symbol) |-- (next, write, move)
+        record_branch_transition(branch, "(" + frame.state + ", " + read_symbol + ") |-- (" + a.next + ", " + a.write + ", "
+            + format_move(a.action) + ")" + (step->default_blip_rule ? "  [default ~ rule]" : ""));
+    }
+    frame.state = a.next;
+    if (is_halt(frame.state)) {
+        return_from_frame(branch, frame.state);
+    }
+}
+
+void Interpreter::step_ctm_branch(Branch& branch, std::deque<Branch>& active, int& next_branch_id, bool& branch_limit_hit) {
+    ExecFrame& frame = branch.frames.back();
+    if (branch.exec.steps == STEP_LIMIT) {
+        end_branch(branch, {RunStatus::STEP_LIMIT, frame.row->label});
+        return;
+    }
+
+    const CtmAction& action = frame.row->chain[frame.chain_index];
+    switch (action.type) {
+        case CtmActionType::MOVE_RIGHT:
+            apply_ctm_action(branch.exec, action);
+            if (options.print_transition_trace) record_branch_transition(branch, "R");
+            ++frame.chain_index;
+            break;
+
+        case CtmActionType::MOVE_LEFT: {
+            bool on_blip = branch.exec.tape[branch.exec.head] == "~";
+            apply_ctm_action(branch.exec, action);
+            if (options.print_transition_trace) {
+                record_branch_transition(branch, on_blip ? "L  [on ~, moved right]" : "L");
+            }
+            ++frame.chain_index;
+            break;
+        }
+
+        case CtmActionType::WRITE:
+            if (!apply_ctm_action(branch.exec, action)) {
+                end_branch(branch, {RunStatus::STUCK, frame.row->label});   // ~ can never be overwritten
+                return;
+            }
+            if (options.print_transition_trace) record_branch_transition(branch, "write " + action.name);
+            ++frame.chain_index;
+            break;
+
+        case CtmActionType::CALL_TM:
+        case CtmActionType::CALL_CTM:
+            ++frame.chain_index;   // before push_frame: push_back can reallocate branch.frames
+            push_frame(branch, action.name);
+            break;
+
+        case CtmActionType::HALT:
+            return_from_frame(branch, action.name);
+            break;
+
+        case CtmActionType::GOTO: {
+            apply_ctm_action(branch.exec, action);   // counts as a step
+            const std::string& next_label = action.name;
+            std::vector<const CtmRow*> matches = pick_rows(*frame.ctm, next_label, branch.exec);
+            if (matches.empty()) {
+                if (options.print_transition_trace) {
+                    record_branch_transition(branch, "goto " + next_label + ": no row matches");
+                }
+                end_branch(branch, {RunStatus::STUCK, next_label});
+                return;
             }
 
-            switch (action.type) {
-                case CtmActionType::MOVE_RIGHT:
-                    apply_ctm_action(exec, action);
-                    if (options.print_transition_trace) record_transition("R", exec);
+            // Spawn forked branches for any additional matching rows (NDTM).
+            for (size_t i = 1; i < matches.size(); ++i) {
+                if (static_cast<size_t>(next_branch_id - 1) >= MAX_BRANCHES) {
+                    branch_limit_hit = true;
                     break;
+                }
+                Branch forked;
+                forked.id = next_branch_id++;
+                forked.exec = branch.exec;
+                forked.frames = branch.frames;
+                forked.frames.back().row = matches[i];
+                forked.frames.back().chain_index = 0;
 
-                case CtmActionType::MOVE_LEFT: {
-                    bool on_blip = exec.tape[exec.head] == "~";
-                    apply_ctm_action(exec, action);
+                if (options.tracing()) {
+                    TraceNode* cursor = &forked.trace.root;
+                    for (size_t f = 0; f < forked.frames.size(); ++f) {
+                        forked.trace.call_indices.push_back(0);
+                        forked.trace.call_steps_before.push_back(branch.trace.call_steps_before[f]);
+                        cursor = &cursor->children.emplace_back();
+                    }
                     if (options.print_transition_trace) {
-                        record_transition(on_blip ? "L  [on ~, moved right]" : "L", exec);
+                        record_branch_transition(forked, "goto " + next_label + ": row "
+                            + ast_printer().print(*matches[i]->condition)
+                            + "  [forked from branch " + std::to_string(branch.id) + "]");
                     }
-                    break;
                 }
-
-                case CtmActionType::WRITE:
-                    if (!apply_ctm_action(exec, action)) {
-                        return {RunStatus::STUCK, row->label};   // ~ can never be overwritten
-                    }
-                    if (options.print_transition_trace) record_transition("write " + action.name, exec);
-                    break;
-
-                case CtmActionType::CALL_TM:
-                case CtmActionType::CALL_CTM: {
-                    RunOutcome called_outcome = call_machine(action.name, exec);
-                    if (called_outcome.status != RunStatus::HALTED) {
-                        return called_outcome;   // stuck or step limit inside the called machine ends the whole run
-                    }
-                    break;                       // any halt state: continue the chain
-                }
-
-                case CtmActionType::HALT:
-                    return {RunStatus::HALTED, action.name};
-
-                case CtmActionType::GOTO:
-                    apply_ctm_action(exec, action);   // counts as a step
-                    break;
+                active.push_back(std::move(forked));
             }
-        }
 
-        // the chain did not halt, so its last action is a GOTO (guaranteed by visit(Composite_tm&))
-        const std::string& next_label = row->chain.back().name;
-        row = pick_row(ctm, next_label, exec);
-        if (options.print_transition_trace) {
-            std::string chosen_row = row ? "row " + ast_printer().print(*row->condition) : "no row matches";
-            record_transition("goto " + next_label + ": " + chosen_row, exec);
+            if (options.print_transition_trace) {
+                record_branch_transition(branch, "goto " + next_label + ": row "
+                    + ast_printer().print(*matches[0]->condition));
+            }
+            frame.row = matches[0];
+            frame.chain_index = 0;
+            break;
         }
-        if (row == nullptr) {
-            return {RunStatus::STUCK, next_label};   // no row of this label matches the head symbol
-        }
+    }
+}
+
+void Interpreter::step_branch(Branch& branch, std::deque<Branch>& active, int& next_branch_id, bool& branch_limit_hit) {
+    if (branch.frames.back().tm) {
+        step_tm_branch(branch);
+    } else {
+        step_ctm_branch(branch, active, next_branch_id, branch_limit_hit);
     }
 }
 
@@ -433,24 +589,44 @@ RunExec Interpreter::start_run(const Run& run) {
 }
 
 void Interpreter::visit(Run& run) {
-    RunExec exec = start_run(run);
+    RunExec initial_exec = start_run(run);
 
-    TraceNode trace_root;           // holds the top-level call
-    current_trace = &trace_root;
-    RunOutcome outcome = call_machine(run.machine.lexeme, exec);
-    current_trace = nullptr;
+    std::deque<Branch> active;
+    std::vector<Branch> finished;
+    int next_branch_id = 1;
+    bool branch_limit_hit = false;
 
-    print_result(run, outcome, exec);
-    if (options.tracing()) {
-        print_trace(trace_root.children.front(), "", true);
+    Branch initial;
+    initial.id = next_branch_id++;
+    initial.exec = std::move(initial_exec);
+    push_frame(initial, run.machine.lexeme);
+    active.push_back(std::move(initial));
+
+    while (!active.empty()) {
+        Branch branch = std::move(active.front());
+        active.pop_front();
+
+        step_branch(branch, active, next_branch_id, branch_limit_hit);
+
+        if (branch.outcome) {
+            finished.push_back(std::move(branch));
+        } else {
+            active.push_back(std::move(branch));
+        }
     }
+
+    std::sort(finished.begin(), finished.end(), [](const Branch& a, const Branch& b) {
+        return a.id < b.id;
+    });
+    print_run_results(run, finished, branch_limit_hit);
 }
 
-// defining a ctm in the environment
+// defining a ctm or ndtm in the environment
 void Interpreter::visit(Composite_tm& ctm_def) {
     check_machine_name(ctm_def.name);
 
     Ctm ctm;
+    ctm.is_ndtm = ctm_def.is_ndtm;
     ctm.any_alphabet = ctm_def.alphabet == nullptr;
     if (!ctm.any_alphabet) {
         ctm.alphabet = eval_set(*ctm_def.alphabet, env.alphabets);

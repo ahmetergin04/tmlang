@@ -114,7 +114,7 @@ void ast_printer::visit(Tape_def& stmt) {
 }
 
 void ast_printer::visit(Composite_tm& stmt) {
-    this->out << "(ctm " << stmt.name.lexeme << " ";
+    this->out << (stmt.is_ndtm ? "(ndtm " : "(ctm ") << stmt.name.lexeme << " ";
     print_set(stmt.alphabet.get());
     for (const Ctm_row& row : stmt.rows) {
         this->out << "\n  (" << row.state.lexeme << " ";

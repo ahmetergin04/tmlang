@@ -42,6 +42,7 @@ struct Ctm {
 	bool any_alphabet; // "_"
 	Set alphabet;
 	std::vector<CtmRow> rows;
+	bool is_ndtm = false;
 };
 
 using Deltas = std::map<std::pair<State,Symbol>, TmAction>;

@@ -8,7 +8,7 @@ const TextEditor::Language* tmlang_language() {
         tmlang.name = "tmlang";
         tmlang.singleLineComment = "//";
         tmlang.hasDoubleQuotedStrings = true;
-        tmlang.declarations = {"alphabet", "state_set", "transition_func", "tm", "ctm", "tape"};
+        tmlang.declarations = {"alphabet", "state_set", "transition_func", "tm", "ctm", "ndtm", "tape"};
         tmlang.keywords = {"run", "head", "in", "halt", "halt_yes", "halt_no", "_"};
         tmlang.identifiers = {"R", "L"};
         tmlang.getIdentifier = [](TextEditor::Iterator start, TextEditor::Iterator end) {

@@ -58,7 +58,7 @@ private:
     std::unique_ptr<Stmt> state_set_declaration();
     std::unique_ptr<Stmt> transition_function_declaration();
     std::unique_ptr<Stmt> tm_declaration();
-    std::unique_ptr<Stmt> ctm_declaration();
+    std::unique_ptr<Stmt> ctm_declaration(bool is_ndtm = false);
     std::unique_ptr<Stmt> tape_declaration();
     std::unique_ptr<Stmt> run_statement();
 

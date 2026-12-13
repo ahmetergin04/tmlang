@@ -11,6 +11,7 @@ const  std::unordered_map<std::string, token_type> scanner::keywords = {
             {"transition_func", token_type::TRANS_FUN},
             {"tm", token_type::TM},
             {"ctm", token_type::CTM},
+            {"ndtm", token_type::NDTM},
             {"tape", token_type::TAPE},
             {"run", token_type::RUN},
             {"head", token_type::HEAD},

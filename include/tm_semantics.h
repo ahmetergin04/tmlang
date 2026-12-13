@@ -8,14 +8,25 @@
 #include "environment.h"
 
 inline constexpr int STEP_LIMIT = 10000;
+inline constexpr size_t MAX_BRANCHES = 1024;
 
-enum class RunStatus { HALTED, STUCK, STEP_LIMIT };
+enum class RunStatus { HALTED, STUCK, STEP_LIMIT, BRANCH_LIMIT };
 
-// the working copy of a tape during a run, every machine called in the run shares it
+// the working copy of a tape during a run, every machine called in a run shares it within a branch
 struct RunExec {
     std::vector<Symbol> tape;
     size_t head = 1;
     int steps = 0;
+};
+
+// one active frame on a branch's call stack: either a TM or a CTM/NDTM
+struct ExecFrame {
+    std::string machine;
+    const TMachine* tm = nullptr;
+    State state;
+    const Ctm* ctm = nullptr;
+    const CtmRow* row = nullptr;
+    size_t chain_index = 0;
 };
 
 struct RunOutcome {
